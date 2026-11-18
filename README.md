@@ -4,39 +4,50 @@
 Hydra 发 OIDC token，`ianua` 是自建的 Go 单二进制，渲染全部页面（登录、注册、账户设置、
 授权确认、登出、管理后台），**零第三方依赖**（标准库 + embed 模板）。
 
-> **命名**：项目名 `ianua`（拉丁语「门」，与 `pontis`「桥」同族）。当前部署标识仍为
-> `oryui`——镜像名、容器名、compose 服务名、nginx 上游都是 `oryui`。整体改名会牵动
-> `proxy_pass $ui_up`，留作独立一次改动，避免和目录重排混在一起。
->
+## 域名分工
+
+| 域名 | 归谁 | 浏览器看到的首页 |
+|---|---|---|
+| `id.mahoo12138.cn` | 本服务（根路径）+ `/kratos/`（Kratos API） | 登录页，无前缀 |
+| `auth.mahoo12138.cn` | Hydra，纯 OIDC 协议域 | issuer / discovery，根路径不承载页面 |
+
+两条硬约束决定了这个分法：
+
+1. **Hydra 的 issuer 必须占根路径**——RFC 8414 规定 discovery 在 `issuer + /.well-known/...`，
+   且 issuer 会签进 id_token 的 `iss`。这个域因此没有位置留给 UI；好在 Hydra 只出现在
+   OIDC 跳转里，跨域无妨。
+2. **UI 必须和 Kratos 同域**——`ory_kratos_session` 是 host-only cookie，跨子域读不到。
+   所以 UI 和 Kratos 一起放在 id 域。
+
 > **部署位置**：本仓库只有源码。部署清单在 `/Users/mahoo/Documents/Apps/ianua/`
-> （compose + kratos/hydra/nginx 配置），数据卷在 `/Users/mahoo/AppData/ory`。
+> （compose + kratos/hydra/nginx 配置），数据卷在 `/Users/mahoo/AppData/ianua`。
 > 遵循 `Apps`（部署）/ `Projects`（源码）两层分离的约定。
 >
-> **为什么前缀不在代码里**：`/ui` 不硬编码，全部从 `UI_BASE_PATH` 环境变量读。
-> 所以将来搬子域时这个仓库一行都不用改——要改的三处（`deploy/nginx.conf`、
-> `kratos.yml` 的 6 处 `ui_url`、compose 的 `UI_BASE_PATH`）都在部署侧。
+> **前缀可迁移**：代码不硬编码前缀，全部从 `UI_BASE_PATH` 读，当前为 `/`（根路径）。
+> 要挪回子路径只改环境变量与部署侧配置，这个仓库一行都不用动。
 
 ## 服务信息
 
 | 项 | 值 |
 |---|---|
-| 组合 | Kratos(身份) + Hydra(OIDC) v26.2.0 + nginx 分流 + **oryui**(自建 UI) |
-| 对外域名 | 单域名 `https://auth.mahoo12138.cn`（复用废弃的 pocket-id 域名） |
-| 分流 | `/` → 302 `/ui/`; `/kratos/` → Kratos API; `/ui/` → oryui; 其余 → Hydra |
-| Zoraxy | `auth.mahoo12138.cn` → `172.17.0.1:18086`（ory-nginx），见 `set_upstream.py` |
-| 数据卷 | `AppData/ory/kratos/db.sqlite`、`AppData/ory/hydra/db.sqlite`（SQLite WAL） |
-| OIDC issuer | `https://auth.mahoo12138.cn` |
-| 收信 | mailpit（`:13012` Web 收件箱），**生产需换真实 SMTP** |
-| 管理后台 | `https://auth.mahoo12138.cn/ui/admin`（Kratos 账号 + 邮箱白名单） |
+| 组合 | Kratos(身份) + Hydra(OIDC) v26.2.0 + nginx 双域分流 + **ianua**(自建 UI) |
+| 用户入口 | `https://id.mahoo12138.cn` |
+| OIDC issuer | `https://auth.mahoo12138.cn`（保持不变，已配的客户端无需改动） |
+| 分流 | id 域：`/kratos/` → Kratos（剥前缀）、`/ui/*` → 301 到根、其余 → ianua；auth 域：全部 → Hydra（`= /` 则 302 到 id 域） |
+| Zoraxy | `id.*` 与 `auth.*` 都指向 `172.17.0.1:18086`（ianua-nginx），见 `set_upstream.py` |
+| TLS | 复用通配证书 `*.mahoo12138.cn`，新子域无需单独申请 |
+| 数据卷 | `AppData/ianua/{kratos,hydra}/db.sqlite`（SQLite WAL） |
+| 收信 | QQ 邮箱 SMTP（`smtp.qq.com:465`，授权码认证）；mailpit 保留作调试 |
+| 管理后台 | `https://id.mahoo12138.cn/admin`（Kratos 账号 + 邮箱白名单） |
 
 ## 端口
 
 | 宿主 | 容器 | 用途 |
 |---|---|---|
-| 18086 | 80 | ory-nginx，唯一对外的口（Zoraxy 上游） |
-| 13012 | 8025 | mailpit 收件箱（本地查看验证邮件） |
+| 18086 | 80 | ianua-nginx，唯一对外的口（Zoraxy 上游） |
+| 13012 | 8025 | mailpit 收件箱（调试用，已切真实 SMTP） |
 
-Kratos / Hydra / oryui 均用 `expose` 只在 compose 内网，不映射宿主。
+Kratos / Hydra / ianua 均用 `expose` 只在 compose 内网，不映射宿主。
 
 ## 目录
 
@@ -59,14 +70,14 @@ ianua/
 
 ```
 /Users/mahoo/Documents/Apps/ianua/
-├── docker-compose.yml        # 6 个服务：kratos(-migrate) hydra(-migrate) oryui nginx mailpit
-├── kratos/kratos.yml         # 单域名子路径版配置 + identity.schema.json
-├── hydra/hydra.yml           # issuer 在根路径，login/consent/logout 指到 /ui/*
-├── nginx/nginx.conf          # 四条 location：/kratos/ strip、/ui/ strip、= / 302、其余 → hydra
-└── set_upstream.py           # 幂等切换/回滚 Zoraxy 上游
+├── docker-compose.yml        # 6 个服务：kratos(-migrate) hydra(-migrate) ianua nginx mailpit
+├── kratos/kratos.yml         # base_url 带 /kratos/、ui_url 指向 id 域、QQ SMTP
+├── hydra/hydra.yml           # issuer 在 auth 根；login/consent/logout 指向 id 域
+├── nginx/nginx.conf          # 两个 server 块：id 域（UI + Kratos）、auth 域（Hydra）
+└── set_upstream.py           # 幂等确保两个域都指向 18086
 ```
 
-## 自建 UI（oryui）
+## 自建 UI（ianua）
 
 ### 为什么不用官方 Node UI
 
@@ -97,23 +108,23 @@ ianua/
 | `/logout` | Hydra `logout_challenge` → 确认页；无 challenge → 直接清 Kratos session |
 | `/logout/done` | 登出中转：校验 `to` 为 http(s) 后跳回应用 |
 | `/error` | 按 Kratos error id 取文案展示 |
-| `/healthz` | 存活探针；`/oryui -health` 是给 scratch 镜像用的 healthcheck 模式 |
+| `/healthz` | 存活探针；`/ianua -health` 是给 scratch 镜像用的 healthcheck 模式 |
 
 ### 桥接流程（关键三段）
 
-**1. Hydra login**（`/ui/login?login_challenge=x`）
+**1. Hydra login**（`/login?login_challenge=x`）
 
 ```
 GET  hydra:4445/oauth2/auth/requests/login?login_challenge=x
   ├─ skip=true 且有 subject → 直接 accept（其他应用登录过，免登录）
   └─ 否则 GET kratos/sessions/whoami
         ├─ 有 session → accept(subject=identity.id, id_token=claims)
-        └─ 无 session → 开 Kratos login flow，return_to=/ui/login?login_challenge=x
+        └─ 无 session → 开 Kratos login flow，return_to=/login?login_challenge=x
                        用户提交后 Kratos 303 回本页 → 这次有 session → accept
 PUT  hydra:4445/oauth2/auth/requests/login/accept  → {redirect_to}
 ```
 
-**2. Hydra consent**（`/ui/consent?consent_challenge=y`）
+**2. Hydra consent**（`/consent?consent_challenge=y`）
 
 ```
 GET  hydra:4445/oauth2/auth/requests/consent?consent_challenge=y
@@ -122,14 +133,14 @@ PUT  .../consent/accept  {grant_scope, grant_access_token_audience,
                           session:{id_token:claims, access_token:claims}}
 ```
 
-**3. 登出**（`/ui/logout?logout_challenge=z`）
+**3. 登出**（`/logout?logout_challenge=z`）
 
 ```
 GET  hydra:4445/oauth2/auth/requests/logout → 确认页
 POST accept → redirect_to（应用指定的 post_logout_redirect_uri）
-   ↓ 先清 Kratos：GET kratos/self-service/logout/browser?return_to=/ui/logout/done?to=…
-   ↓ Kratos 清 session cookie 后 303 回 /ui/logout/done
-   ↓ /ui/logout/done 校验 to 再 302 到应用
+   ↓ 先清 Kratos：GET kratos/self-service/logout/browser?return_to=/logout/done?to=…
+   ↓ Kratos 清 session cookie 后 303 回 /logout/done
+   ↓ /logout/done 校验 to 再 302 到应用
 ```
 
 ### claims 映射
@@ -142,24 +153,24 @@ Kratos 的 `traits` 摊平成 OIDC claims：
 | `email` | `email`、`preferred_username`、`email_verified: true` |
 | `name.first` / `name.last`（对象） | `given_name` / `family_name` / `name`（拼成字符串） |
 
-### 管理后台（`/ui/admin`）
+### 管理后台（`/admin`）
 
 Ory 开源版**没有管理界面**，管理面只有 Admin API（Kratos `4434` / Hydra `4445`），
-这两个端口都只在 compose 内网。所以后台做成 oryui 的一组页面，由它代调 Admin API：
+这两个端口都只在 compose 内网。所以后台做成 ianua 的一组页面，由它代调 Admin API：
 
 | 页面 | 能力 |
 |---|---|
-| `/ui/admin` | 概览：用户数、客户端数、最近用户与邮件 |
-| `/ui/admin/identities` | 用户列表 + 按登录标识精确搜索；新建用户（可直接设初始密码） |
-| `/ui/admin/identities/{id}` | 改邮箱/姓名、启用停用、重置密码（同时踢掉旧会话）、会话列表逐个或全部注销、删除 |
-| `/ui/admin/clients` | OIDC 客户端列表；新建后 `client_secret` 只显示一次 |
-| `/ui/admin/clients/{id}` | 改名/回调/scope/授权类型/公共客户端（PKCE）/跳过同意页；右侧给出该应用要填的 issuer 与端点 |
-| `/ui/admin/mail` | courier 队列最近 20 封（状态/用途/时间） |
+| `/admin` | 概览：用户数、客户端数、最近用户与邮件 |
+| `/admin/identities` | 用户列表 + 按登录标识精确搜索；新建用户（可直接设初始密码） |
+| `/admin/identities/{id}` | 改邮箱/姓名、启用停用、重置密码（同时踢掉旧会话）、会话列表逐个或全部注销、删除 |
+| `/admin/clients` | OIDC 客户端列表；新建后 `client_secret` 只显示一次 |
+| `/admin/clients/{id}` | 改名/回调/scope/授权类型/公共客户端（PKCE）/跳过同意页；右侧给出该应用要填的 issuer 与端点 |
+| `/admin/mail` | courier 队列最近 20 封（状态/用途/时间） |
 
 **鉴权**：复用 Kratos session + `ADMIN_EMAILS` 邮箱白名单（`docker-compose.yml` 里配置）。
-没有第二套密码。未登录 → 303 到 `/ui/login?return_to=/ui/admin`；登录了但不在白名单 → 403。
+没有第二套密码。未登录 → 303 到 `/login?return_to=/admin`；登录了但不在白名单 → 403。
 
-**写操作防护**：POST-only + 双提交 CSRF（`oryui_admin_csrf` cookie + 表单隐藏域）+ `Origin` 校验。
+**写操作防护**：POST-only + 双提交 CSRF（`ianua_admin_csrf` cookie + 表单隐藏域）+ `Origin` 校验。
 所有后台响应 `Cache-Control: no-store`，`X-Frame-Options: DENY`。
 
 **口径说明**：`GET /admin/identities/{id}/sessions` 会把**已注销的会话**也返回（`active=false`），
@@ -184,10 +195,10 @@ selfservice:
       enabled: true
       config:
         rp:
-          id: auth.mahoo12138.cn          # 必须是当前域名，换域名已注册凭据会失效
+          id: id.mahoo12138.cn            # 必须是页面所在域，换域会让已注册凭据全部失效
           display_name: mahoo12138.cn
           origins:
-            - https://auth.mahoo12138.cn
+            - https://id.mahoo12138.cn
 ```
 
 `identity.schema.json` 里还要把 `webauthn` 标成 identifier（登录时用邮箱关联身份）：
@@ -216,14 +227,15 @@ selfservice:
 
 ```sh
 cd /Users/mahoo/Projects/ianua
-./build.sh                     # 交叉编译 linux/arm64 + docker build → oryui:1.0.0
+./build.sh                     # 交叉编译 linux/arm64 + docker build → ianua:1.1.0
 
 cd /Users/mahoo/Documents/Apps/ianua
-docker compose up -d oryui     # 改了代码后只需这一步（镜像已在上面打好）
-
-# 或者一步到位，让 compose 自己 build（build.context 已指向源码目录）
-docker compose up -d --build oryui
+docker compose up -d ianua     # 改了代码后只需这一步（镜像已在上面打好）
 ```
+
+**compose 里不能写 `build:`**：Dockerfile 是 `FROM scratch` 只 `COPY ianua /ianua`，
+二进制由 `build.sh` 编译后 `rm` 掉，`docker compose up --build` 会报
+`failed to compute cache key: "/ianua": not found`。这与 havit 不同（它的 Dockerfile 多阶段自编译）。
 
 改了模板/样式也要重新 `./build.sh`（资源是 embed 进二进制的）。
 
@@ -231,7 +243,7 @@ docker compose up -d --build oryui
 
 ### UI 替换前后
 
-| 项 | 官方 Node UI | 自建 oryui | 变化 |
+| 项 | 官方 Node UI | 自建 ianua | 变化 |
 |---|---|---|---|
 | 容器数 | 2（kratos-ui + consent-ui） | 1 | −1 |
 | 常驻内存 | 158.9 MiB（49.7 + 109.2） | **2.2 MiB**（空闲）/ 10.1 MiB（压测峰值） | **−98%** |
@@ -245,8 +257,8 @@ docker compose up -d --build oryui
 | kratos | 44.1 MiB | 104 MB |
 | hydra | 24.3 MiB | 71.3 MB |
 | mailpit | 13.3 MiB | — |
-| oryui | **2.2 MiB** | 12.7 MB |
-| ory-nginx | 1.6 MiB | 78.2 MB |
+| ianua | **2.2 MiB** | 12.7 MB |
+| ianua-nginx | 1.6 MiB | 78.2 MB |
 | **合计** | **≈85 MiB** | ≈266 MB |
 
 改造前同口径约 **229 MiB**（其中 159 MiB 是两个 Node UI）。
@@ -260,7 +272,7 @@ docker compose up -d --build oryui
 
   属 Go 堆未及时归还 + cgroup 计入页缓存，不是泄漏；11.7GB 的机器上不构成问题。
   想压低可给 `kratos` 加 `GOMEMLIMIT=256MiB` 环境变量强制更积极 GC（未默认加，避免牺牲吞吐）。
-- **oryui 常态 2–6 MiB**：30 次新建登录 flow 后峰值 10 MiB，空闲 30–60 秒回落到 2–6 MiB。
+- **ianua 常态 2–6 MiB**：30 次新建登录 flow 后峰值 10 MiB，空闲 30–60 秒回落到 2–6 MiB。
   已加 `GOMEMLIMIT=64MiB` + `GOGC=60` 作为护栏。
 - **物理存储可回收 741 MB**：旧的两个 Node 镜像已不再被引用，确认不再回滚后可
   `docker rmi oryd/kratos-selfservice-ui-node:v26.2.0 oryd/hydra-login-consent-node:v26.2.0`。
@@ -269,45 +281,56 @@ docker compose up -d --build oryui
 
 | 项 | 结果 |
 |---|---|
-| 容器 | kratos / hydra / oryui / mailpit / ory-nginx 全 healthy |
-| OIDC discovery | issuer `https://auth.mahoo12138.cn`，端点全在单域名根路径 |
-| 登录页 | `GET /ui/login` 渲染中文表单（邮箱/密码），`action` 指向 `/kratos/self-service/login?flow=…` |
+| 容器 | kratos / hydra / ianua / mailpit / ianua-nginx 全 healthy |
+| OIDC discovery | issuer `https://auth.mahoo12138.cn`，端点全在 auth 根路径；UI 页面全在 `id.` 域 |
+| 登录页 | `GET /login` 渲染中文表单（邮箱/密码），`action` 指向 `/kratos/self-service/login?flow=…` |
 | 完整授权码流程 | authorize → 自建登录页 → Kratos 303 回 UI → 自动 accept → authorize → consent → code → token **全通** |
 | id_token | `iss` / `aud` / `sub`(Kratos identity id) / `email` / `email_verified` / `name` / `given_name` / `family_name` **全部正确** |
-| 登出 | Hydra logout → 确认页 → 清 Kratos session → 回应用，登出后 `/ui/` 正确显示未登录 |
-| 账户设置 | `/ui/settings` 显示 个人资料 / 密码 / 备用恢复码 / 安全密钥 / 通行密钥 / 两步验证 六组 |
+| 登出 | Hydra logout → 确认页 → 清 Kratos session → 回应用，登出后 `/` 正确显示未登录 |
+| 账户设置 | `/settings` 显示 个人资料 / 密码 / 备用恢复码 / 安全密钥 / 通行密钥 / 两步验证 六组 |
 | 通行密钥注册 | 设置页「添加通行密钥」→ 浏览器 WebAuthn 注册 → 保存成功，服务端 `credentials.passkey` 落库 |
 | 通行密钥登录 | 两种路径都实测通过：①条件式 UI（打开登录页浏览器直接提示，认证器自动确认）②点击「用通行密钥登录」。`sessions/whoami` 返回 `authentication_methods: passkey`、`aal1` |
 | 通行密钥移除 | 设置页「移除通行密钥」→ 服务端凭据消失 |
 | 移动端 | 390px 视口下卡片完整、无横向溢出；后台在 400px 下导航横排、表格容器内滚动 |
-| 根路径 | `GET /` → 302 `/ui/`（Hydra 在根会 307 自环，必须由 nginx 接管） |
-| 管理后台 | 五个页面全部 200；未登录 303 → `/ui/login?return_to=/ui/admin`；非白名单账号 403；缺 CSRF 的 POST 403 |
+| 根路径 | `id.` 域 `GET /` 直接 200（登录页）；`auth.` 域 `GET /` → 302 回 id 域（Hydra 在根会 307 自环） |
+| 旧链接 | `/ui/login` 等 → 301 到根路径对应页，老书签与旧邮件不 404 |
+| 管理后台 | 五个页面全部 200；未登录 303 → `/login?return_to=/admin`；非白名单账号 403；缺 CSRF 的 POST 403 |
 | 后台写操作 | 建用户 / 停用启用 / 重置密码（旧会话被踢）/ 删用户 / 注销单个会话 / 建改删 OIDC 客户端 **全部实测通过**；改名后 client_secret 仍可换 token（PUT 不会重置 secret） |
-| 邮件投递 | 找回密码验证码实测送达 Mailpit（修 `disable_starttls` 之前一直静默失败） |
-| 数据落盘 | 两个 SQLite 在 `AppData/ory/`，WAL 模式；`down && up` 时间戳不变 |
+| 邮件投递 | QQ 邮箱 SMTP 实测 `status=sent`（`smtp.qq.com:465` 隐式 TLS），mailpit 收件箱 0 封 → 确认走的是外部 SMTP |
+| 数据落盘 | 两个 SQLite 在 `AppData/ianua/`，WAL 模式；`down && up` 时间戳不变 |
 
 测试用 client：`test-client` / `test-secret-123`（redirect `https://example.com/callback`）。
 测试用户：`mahoo@mahoo12138.cn` / `Test1234!`（**上线前请改密码或删除**）。
 
-## 单域名子路径分流是怎么做到的
+## 双域分流是怎么做到的
 
-Zoraxy 只做一件事：把 `auth.mahoo12138.cn` **整个域名**透传到 `172.17.0.1:18086`。
-子路径分流由栈内 `nginx/nginx.conf` 完成：
+Zoraxy 只做域名级透传：`id.*` 和 `auth.*` 都指向 `172.17.0.1:18086`，靠 `server_name` 分流。
+栈内 `nginx/nginx.conf` 里是两个 `server` 块：
 
-- `location /kratos/` → `proxy_pass http://kratos:4433/;`（**带尾斜杠 = strip 前缀**）
-  Kratos 的 `base_url` 配成 `https://auth.mahoo12138.cn/kratos/`，它生成给浏览器的 URL 带前缀；
+**id 域**（用户与 Kratos）
+
+- `location /kratos/` → `rewrite` 剥掉前缀再 `proxy_pass http://kratos:4433`
+  Kratos 的 `base_url` 配成 `https://id.mahoo12138.cn/kratos/`，它生成给浏览器的 URL 带前缀；
   浏览器请求 `/kratos/self-service/...` 时 nginx 剥掉前缀再转发。
-- `location /ui/` → `proxy_pass http://oryui:3000/;`（strip 前缀），另有 `location = /ui` 补尾斜杠
-- `location /` → `proxy_pass http://hydra:4444`（OIDC 端点在根，issuer 才干净）
+- `location /ui/` → `rewrite ... permanent`，把单域时期的旧链接 301 到根路径
+- `location /` → `proxy_pass http://ianua:3000`（不剥任何前缀，UI 就在根）
+
+**auth 域**（纯协议）
+
+- `location = /` → `return 302 https://id.mahoo12138.cn/`
+- `location /` → `proxy_pass http://hydra:4444`（OIDC 端点必须在 issuer 根）
+
+带变量的 `proxy_pass` 不能用 URI 段做 strip，所以前缀剥离一律用 `rewrite ... break`；
+`resolver 127.0.0.11` + 变量式上游则是为了容器重建换 IP 后不 502。
 
 ## 常用命令
 
 ```sh
 cd /Users/mahoo/Documents/Apps/ianua
 docker compose ps
-docker compose logs -f oryui kratos hydra
+docker compose logs -f ianua kratos hydra
 curl -s https://auth.mahoo12138.cn/.well-known/openid-configuration | jq .issuer
-curl -s https://auth.mahoo12138.cn/health/ready
+curl -s https://id.mahoo12138.cn/kratos/health/ready
 
 # 新建 OIDC client
 docker exec hydra hydra create oauth2-client --endpoint http://127.0.0.1:4445 \
@@ -321,11 +344,13 @@ docker exec kratos kratos list identities --endpoint http://localhost:4434
 ## 待办
 
 - [x] **自建统一 UI** 替换两个官方占位镜像
-- [x] **管理后台** `/ui/admin`（用户/会话/OIDC 客户端/邮件）
+- [x] **管理后台** `/admin`（用户/会话/OIDC 客户端/邮件）
 - [x] **通行密钥（passkey）**：登录页按钮 + 条件式 UI、设置页添加/移除，CDP 虚拟认证器实测通过
 - [ ] 可选：让注册页直接支持"用通行密钥注册"（需给 schema 加 passkey identifier 并验证 Kratos 的注册 flow）
 - [x] 修好邮件投递（`smtps://` → `smtp://…&disable_starttls=true`），找回/验证邮件现在真能进 Mailpit
-- [ ] **接真实 SMTP**：把 `courier.smtp.connection_uri` 换成真实邮箱（改完记得去掉 `disable_starttls`）
+- [x] **接真实 SMTP**：QQ 邮箱 `smtp.qq.com:465`（隐式 TLS + 授权码），实测 `status=sent`
+- [x] **彻底改名** `oryui` → `ianua`（镜像/容器/服务/nginx 上游/数据目录一并）
+- [x] **UI 搬到 `id.mahoo12138.cn`** 独立子域，根路径直达登录页，`/ui` 前缀取消（保留 301 兼容）
 - [ ] 改掉测试用户密码（`mahoo@mahoo12138.cn` / `Test1234!`）
 - [ ] 邮箱地址目前是 `pending`（Admin API 直建，未走验证），需要时在账户设置里验证一次
 - [ ] 给现有自托管服务配 OIDC client（后台「应用 → 接入新应用」）
@@ -356,8 +381,8 @@ healthcheck 也必须用 `http://localhost:4433/health/ready`。
 已在 `nginx.conf` 里用 `resolver 127.0.0.11 valid=10s` + 变量式 `proxy_pass http://$hydra_up` 治本；
 注意变量式 proxy_pass **不支持 URI 段做前缀剥离**，strip 改由 `rewrite ^/kratos/(.*)$ /$1 break` 完成。
 
-**cookie path 与 UI 前缀**：Kratos 的 `ory_kratos_session` 是 host-only、Path=/，所以 `/ui/settings`
-这类页面能直接读到浏览器 cookie 并转发给 Kratos；nginx 只 strip `/ui/`，不改 Cookie 头。
+**cookie path 与 UI 前缀**：Kratos 的 `ory_kratos_session` 是 host-only、Path=/，所以 `/settings`
+这类页面能直接读到浏览器 cookie 并转发给 Kratos；nginx 只 strip `/`，不改 Cookie 头。
 
 **★ 邮件发送：`smtps://` 是隐式 TLS**：Mailpit 的 1025 是明文端口，配 `smtps://` 会
 `tls: first record does not look like a TLS handshake`；改成 `smtp://` 后又报
@@ -374,13 +399,13 @@ healthcheck 也必须用 `http://localhost:4433/health/ready`。
 `window.ory`/`window.__ory`、禁止尖括号反引号反斜杠，再按 HTML 属性转义。
 
 **条件式 UI 会"自动登录"，调试时别误判**：`passkey_login` 带
-`onload=oryPasskeyLoginAutocompleteInit`，只要这台设备有该账号的通行密钥，打开 `/ui/login`
-就会在几百毫秒内完成登录并跳 `/ui/welcome`。清完 cookie 再访问发现"cookie 又回来了"、
+`onload=oryPasskeyLoginAutocompleteInit`，只要这台设备有该账号的通行密钥，打开 `/login`
+就会在几百毫秒内完成登录并跳 `/welcome`。清完 cookie 再访问发现"cookie 又回来了"、
 whoami 仍 200，其实是这次自动登录新建的会话。要测「未登录态」得在服务端撤销会话
 （或禁用该初始化脚本）。
 
-**passkey 绑域名**：`rp.id` 固定为 `auth.mahoo12138.cn`，本地 `localhost:18086` 无法复用
-已注册的凭据；迁移域名后所有人都得重新绑定。
+**passkey 绑域名**：`rp.id` 固定为页面所在域（现在是 `id.mahoo12138.cn`），换域会让已注册凭据
+全部失效，用户需要重新绑定。本地 `localhost:18086` 也无法复用生产域上的凭据。
 
 **Admin API 的列表端点返回裸数组**：`GET /admin/identities`、`/admin/courier/messages` 都是 `[...]`
 而不是 `{identities:[...]}` / `{messages:[...]}`，按后者解码会静默得到空列表。

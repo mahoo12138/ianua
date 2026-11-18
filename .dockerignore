@@ -2,4 +2,3 @@
 # 其余一切都应排除，避免 build context 无谓地变大。
 *
 !ianua
-!oryui

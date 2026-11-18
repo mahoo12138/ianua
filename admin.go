@@ -1,6 +1,6 @@
 package main
 
-// admin.go —— 管理后台（/ui/admin）
+// admin.go —— 管理后台（/admin）
 //
 // 设计取舍：
 //   - Ory 开源版没有管理界面，管理面只有 Admin API（Kratos 4434 / Hydra 4445）。
@@ -159,7 +159,7 @@ func adminAction(h func(http.ResponseWriter, *http.Request, *Session)) http.Hand
 	})
 }
 
-const adminCSRFCookie = "oryui_admin_csrf"
+const adminCSRFCookie = "ianua_admin_csrf"
 
 func csrfToken(w http.ResponseWriter, r *http.Request) string {
 	if c, err := r.Cookie(adminCSRFCookie); err == nil && len(c.Value) >= 32 {
@@ -205,8 +205,8 @@ func adminPage(w http.ResponseWriter, r *http.Request, s *Session, nav, title st
 }
 
 // flash 生成带提示的回跳地址。
-// 调用方传的是 basePath 开头的路径（如 /ui/admin/identities），
-// 这里不能再套 uiURL，否则会拼成 /ui/ui/...
+// 调用方传的是 basePath 开头的路径（如 /admin/identities），
+// 这里不能再套 uiURL，否则会重复拼前缀。
 func flash(path, key, val string) string {
 	return path + "?" + key + "=" + url.QueryEscape(val)
 }

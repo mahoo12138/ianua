@@ -1,14 +1,21 @@
-// oryui —— Ory Kratos + Hydra 的自建统一登录 UI
+// ianua —— Ory Kratos + Hydra 的自建统一身份门户
 //
 // 单二进制、零第三方依赖、模板与样式全部 embed。
 // 职责边界：
 //   - 只负责渲染页面 + 在 Kratos(身份) 与 Hydra(OAuth2) 之间做流程桥接
 //   - 不存任何用户数据，不签发 token，session 仍由 Kratos cookie 掌管
 //
-// 路径约定（nginx 已 strip /ui/ 前缀，所以这里监听根路径）：
+// 部署形态（id.mahoo12138.cn 承载本 UI 与 Kratos，auth.mahoo12138.cn 只留 Hydra）：
+//
+//	id.mahoo12138.cn/           → 本服务（根路径，无前缀）
+//	id.mahoo12138.cn/kratos/    → Kratos（nginx 剥前缀）
+//	auth.mahoo12138.cn/         → Hydra（OIDC issuer 在根，不能加前缀）
+//
+// 路径约定（nginx 直接透传根路径，所以这里监听根路径）：
 //
 //	/login   /registration   /recovery   /verification   /settings
 //	/consent /logout         /error      /welcome        /healthz
+//	/admin   /admin/identities  /admin/clients  /admin/mail
 package main
 
 import (
@@ -30,9 +37,11 @@ var tplFS embed.FS
 var (
 	kratosURL = env("KRATOS_PUBLIC_URL", "http://kratos:4433")
 	hydraURL  = env("HYDRA_ADMIN_URL", "http://hydra:4445")
-	siteBase  = strings.TrimRight(env("PUBLIC_BASE_URL", "https://auth.mahoo12138.cn"), "/")
-	basePath  = env("UI_BASE_PATH", "/ui") // 浏览器侧看到的 UI 前缀
-	listen    = env("LISTEN_ADDR", ":3000")
+	siteBase  = strings.TrimRight(env("PUBLIC_BASE_URL", "https://id.mahoo12138.cn"), "/")
+	// 浏览器侧看到的 UI 前缀。当前 UI 独占 id 子域根路径，故为空串；
+	// 若要搬回子路径（如单域名下的 /ui），设 UI_BASE_PATH=/ui 即可，代码无需改动。
+	basePath = normalizeBase(os.Getenv("UI_BASE_PATH"))
+	listen   = env("LISTEN_ADDR", ":3000")
 
 	tmpl   *template.Template
 	client = &http.Client{
@@ -50,6 +59,18 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// normalizeBase 把 UI_BASE_PATH 规范成「无尾斜杠的前缀」。
+// 空串、"/" 都表示 UI 挂在站点根；"ui" 和 "/ui/" 都规范成 "/ui"。
+// 单独实现而不复用 env()，是因为 env() 会把空串当「未设置」而回退默认值，
+// 导致无法用环境变量把前缀显式置空。
+func normalizeBase(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "/" {
+		return ""
+	}
+	return "/" + strings.Trim(v, "/")
 }
 
 // PageData 是所有模板共用的渲染数据
@@ -143,7 +164,7 @@ func main() {
 	mux.HandleFunc("/logout/done", handleLogoutDone)
 	mux.HandleFunc("/error", handleErrorPage)
 
-	// ---- 管理后台（/ui/admin） ----
+	// ---- 管理后台（/admin） ----
 	mux.HandleFunc("GET /admin", requireAdmin(adminDashboard))
 	mux.HandleFunc("GET /admin/identities", requireAdmin(adminIdentities))
 	mux.HandleFunc("GET /admin/identities/new", requireAdmin(adminIdentityNew))
@@ -174,7 +195,7 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Printf("oryui listening on %s (kratos=%s hydra=%s site=%s%s)", listen, kratosURL, hydraURL, siteBase, basePath)
+	log.Printf("ianua listening on %s (kratos=%s hydra=%s site=%s%s)", listen, kratosURL, hydraURL, siteBase, basePath)
 	log.Fatal(srv.ListenAndServe())
 }
 

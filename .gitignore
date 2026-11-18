@@ -1,7 +1,6 @@
 # ---- 编译产物 ----
 # build.sh 交叉编译出的 linux 二进制，只用于塞进 scratch 镜像，不入库
 /ianua
-/oryui
 *.exe
 
 # ---- 运行时数据 ----
