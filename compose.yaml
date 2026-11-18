@@ -1,0 +1,153 @@
+# ianua —— 自建身份门户（Ory 栈：Kratos + Hydra + Go UI + nginx 单域名分流）
+#
+# 仓库结构：
+#   *.go / templates/     Go 应用（本文件同级）：登录/注册/找回/验证/设置/consent/登出 + 管理后台
+#   deploy/kratos/       Kratos 配置（身份模型、self-service、courier）
+#   deploy/hydra/        Hydra 配置（OIDC issuer、client、consent 跳转）
+#   deploy/nginx/        单域名子路径分流
+#
+# 单域名 auth.mahoo12138.cn：
+#   /            -> 302 /ui/（Hydra 在根路径会 307 自环，nginx 精确接管）
+#   /.well-known/ /oauth2/ /userinfo -> Hydra（OIDC issuer 必须在根）
+#   /kratos/     -> Kratos public（剥前缀）
+#   /ui/         -> ianua（剥前缀）
+#
+# 数据卷统一落在 /Users/mahoo/AppData/ory；配置内含密钥，chmod 600。
+# 升级：改 kratos/hydra 镜像 tag（两组件需同版本），先备份 AppData/ory。
+
+name: ory
+
+services:
+  # ---------- Kratos：身份、登录、session ----------
+  kratos-migrate:
+    image: oryd/kratos:v26.2.0
+    container_name: kratos-migrate
+    environment:
+      - DSN=sqlite:///var/lib/sqlite/db.sqlite?_fk=true&_journal=WAL&mode=rwc
+    volumes:
+      - "/Users/mahoo/AppData/ory/kratos:/var/lib/sqlite"
+      - "./deploy/kratos:/etc/config/kratos:ro"
+    command: -c /etc/config/kratos/kratos.yml migrate sql -e --yes
+    restart: on-failure
+
+  kratos:
+    image: oryd/kratos:v26.2.0
+    container_name: kratos
+    restart: unless-stopped
+    depends_on:
+      kratos-migrate:
+        condition: service_completed_successfully
+    expose:
+      - "4433"  # 只走内网 nginx，不直接映射宿主
+      - "4434"
+    environment:
+      - DSN=sqlite:///var/lib/sqlite/db.sqlite?_fk=true&_journal=WAL&mode=rwc
+      - LOG_LEVEL=info
+    command: serve -c /etc/config/kratos/kratos.yml --watch-courier
+    volumes:
+      - "/Users/mahoo/AppData/ory/kratos:/var/lib/sqlite"
+      - "./deploy/kratos:/etc/config/kratos:ro"
+    healthcheck:
+      # Ory health 端点不受 base_url 路径前缀影响，始终在根路径
+      test: ["CMD", "wget", "-qO-", "http://localhost:4433/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ---------- Hydra：OAuth2 / OIDC 授权服务器 ----------
+  hydra-migrate:
+    image: oryd/hydra:v26.2.0
+    container_name: hydra-migrate
+    environment:
+      - DSN=sqlite:///mnt/sqlite/db.sqlite?_fk=true&mode=rwc
+    volumes:
+      - "/Users/mahoo/AppData/ory/hydra:/mnt/sqlite"
+      - "./deploy/hydra:/etc/config/hydra:ro"
+    command: migrate -c /etc/config/hydra/hydra.yml sql up -e --yes
+    restart: on-failure
+
+  hydra:
+    image: oryd/hydra:v26.2.0
+    container_name: hydra
+    restart: unless-stopped
+    depends_on:
+      hydra-migrate:
+        condition: service_completed_successfully
+    expose:
+      - "4444"  # 只走内网 nginx
+      - "4445"
+    environment:
+      - DSN=sqlite:///mnt/sqlite/db.sqlite?_fk=true&mode=rwc
+    command: serve -c /etc/config/hydra/hydra.yml all
+    volumes:
+      - "/Users/mahoo/AppData/ory/hydra:/mnt/sqlite"
+      - "./deploy/hydra:/etc/config/hydra:ro"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4444/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ---------- 自建 UI：Go 单二进制（登录/注册/找回/验证/设置/授权/登出）----------
+  # 镜像由 ./build.sh 产出（本机交叉编译 + scratch 基础镜像，12.7MB，常驻 ~10MB）
+  # 替代了官方 kratos-selfservice-ui-node(50MB) + hydra-login-consent-node(110MB) 两个 Node 服务
+  oryui:
+    image: oryui:1.0.0
+    build:
+      context: .
+    container_name: oryui
+    restart: unless-stopped
+    depends_on:
+      kratos:
+        condition: service_healthy
+      hydra:
+        condition: service_healthy
+    expose:
+      - "3000"
+    environment:
+      - KRATOS_PUBLIC_URL=http://kratos:4433
+      # 管理后台用它读写身份（4434 只在容器网络内，绝不经 nginx 暴露）
+      - KRATOS_ADMIN_URL=http://kratos:4434
+      - HYDRA_ADMIN_URL=http://hydra:4445
+      - PUBLIC_BASE_URL=https://auth.mahoo12138.cn
+      - UI_BASE_PATH=/ui
+      # 管理后台白名单：只有这些 Kratos 账号能进 /ui/admin
+      - ADMIN_EMAILS=mahoo@mahoo12138.cn
+      # 内存上限护栏：常态 3~10MB，异常场景也不会把宿主机内存吃穿
+      - GOMEMLIMIT=64MiB
+      - GOGC=60
+    healthcheck:
+      # scratch 镜像里没有 wget/curl，用二进制自带的探针模式
+      test: ["CMD", "/oryui", "-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # ---------- 本地收信（验证邮箱用；生产换真实 SMTP）----------
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: mailpit
+    restart: unless-stopped
+    ports:
+      - "13012:8025"  # Web 收件箱（本地查看验证邮件）
+
+  # ---------- nginx：单域名子路径分流 ----------
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ory-nginx
+    restart: unless-stopped
+    depends_on:
+      - kratos
+      - hydra
+      - oryui
+    ports:
+      - "18086:80"  # Zoraxy -> auth.mahoo12138.cn -> 172.17.0.1:18086
+    volumes:
+      - "./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"
+
+networks:
+  default:
+    name: ory

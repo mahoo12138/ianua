@@ -1,0 +1,41 @@
+{{define "admin_identities.html"}}{{template "admin_head" .}}
+    <section class="panel">
+      <div class="panel-h">
+        <form method="get" action="{{.Prefix}}/admin/identities" class="row" style="gap:8px">
+          <input class="input" type="search" name="q" value="{{.Query}}" placeholder="按邮箱搜索" style="width:240px;height:34px;font-size:13.5px">
+          <button class="b" type="submit">搜索</button>
+          {{if .Query}}<a class="b sm" href="{{.Prefix}}/admin/identities">清除</a>{{end}}
+        </form>
+        <a class="b primary" href="{{.Prefix}}/admin/identities/new">新建用户</a>
+      </div>
+      {{if .Identities}}
+      <div class="scroll">
+        <table class="tbl">
+          <thead>
+            <tr><th>用户</th><th>ID</th><th>状态</th><th>登录方式</th><th>创建时间</th></tr>
+          </thead>
+          <tbody>
+          {{range .Identities}}
+            <tr>
+              <td>
+                <a class="em" href="{{$.Prefix}}/admin/identities/{{.ID}}">{{trait .Traits "email"}}</a>
+                <div class="nm">{{displayName .Traits}}</div>
+              </td>
+              <td class="id">{{short .ID}}</td>
+              <td>{{if eq .State "active"}}<span class="tag">启用</span>{{else}}<span class="tag off">停用</span>{{end}}</td>
+              <td>
+                {{range $k, $v := .Credentials}}<span class="tag mono">{{$k}}</span> {{end}}
+                {{if not .Credentials}}<span class="tag plain">无凭据</span>{{end}}
+              </td>
+              <td class="id">{{fmtTime .CreatedAt}}</td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="empty">{{if .Query}}没有匹配「{{.Query}}」的用户{{else}}还没有用户，先建一个{{end}}</div>
+      {{end}}
+    </section>
+    <p class="hint">搜索走 Kratos 的 <code>credentials_identifier</code>，精确匹配登录标识（邮箱），不做模糊匹配。</p>
+{{template "admin_foot" .}}{{end}}

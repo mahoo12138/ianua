@@ -1,0 +1,34 @@
+{{template "head" .}}
+    <h1 class="title">{{.Title}}</h1>
+    <p class="sub">{{.Subtitle}}</p>
+
+    {{if .Identity}}
+    <div class="ident">
+      <div class="avatar">{{initial .Identity.email}}</div>
+      <div>
+        <div class="n">{{displayName .Identity}}</div>
+        <div class="e">{{.Identity.email}}</div>
+      </div>
+    </div>
+    {{end}}
+
+    <p class="hint"><b>{{.ClientName}}</b> 请求访问下面这些信息：</p>
+    <ul class="scopes">
+      {{range .Scopes}}
+      <li>
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 10.5l4 4 8-9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div>
+          <div class="t">{{.Label}}</div>
+          <div class="d">{{.Desc}}</div>
+        </div>
+      </li>
+      {{end}}
+    </ul>
+
+    <form method="post">
+      <div class="row">
+        <button class="btn ghost" type="submit" name="decision" value="reject">拒绝</button>
+        <button class="btn" type="submit" name="decision" value="accept">允许</button>
+      </div>
+    </form>
+{{template "foot" .}}

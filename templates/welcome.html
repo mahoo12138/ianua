@@ -1,0 +1,32 @@
+{{template "head" .}}
+    {{if .Session}}{{with .Session.Identity}}
+    <h1 class="title">你好，{{displayName .Traits}}</h1>
+    <p class="sub">你已在 mahoo id 登录，正在使用统一身份访问各个应用。</p>
+
+    <div class="ident">
+      <div class="avatar">{{initial .Traits.email}}</div>
+      <div>
+        <div class="n">{{displayName .Traits}}</div>
+        <div class="e">{{.Traits.email}}</div>
+      </div>
+    </div>
+
+    <p class="hint" style="font-size:12.5px">身份 ID <code style="font-family:ui-monospace,Menlo,monospace;color:var(--fg2)">{{.ID}}</code></p>
+
+    <nav class="links">
+      <a href="{{$.Prefix}}/settings">账户设置</a>
+      <a href="{{$.Prefix}}/verification">验证邮箱</a>
+      {{if $.IsAdmin}}<a href="{{$.Prefix}}/admin">管理后台</a>{{end}}
+      <a href="{{$.Prefix}}/logout">退出登录</a>
+    </nav>
+    {{end}}{{else}}
+    <h1 class="title">身份中心</h1>
+    <p class="sub">一个账号统一登录本站所有自托管应用。</p>
+    <p class="hint">你目前还没有登录。登录后会在这里看到账户信息与安全设置。</p>
+    <a class="btn" href="{{.Prefix}}/login" style="display:grid;place-items:center;text-decoration:none">登录</a>
+    <nav class="links">
+      <a href="{{.Prefix}}/registration">创建账号</a>
+      <a href="{{.Prefix}}/recovery">忘记密码</a>
+    </nav>
+    {{end}}
+{{template "foot" .}}

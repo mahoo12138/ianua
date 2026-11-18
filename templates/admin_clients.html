@@ -1,0 +1,45 @@
+{{define "admin_clients.html"}}{{template "admin_head" .}}
+    <section class="panel">
+      <div class="panel-h">
+        <form method="get" action="{{.Prefix}}/admin/clients" class="row" style="gap:8px">
+          <input class="input" type="search" name="q" value="{{.Query}}" placeholder="按应用名搜索" style="width:240px;height:34px;font-size:13.5px">
+          <button class="b" type="submit">搜索</button>
+          {{if .Query}}<a class="b sm" href="{{.Prefix}}/admin/clients">清除</a>{{end}}
+        </form>
+        <a class="b primary" href="{{.Prefix}}/admin/clients/new">接入新应用</a>
+      </div>
+      {{if .Clients}}
+      <div class="scroll">
+        <table class="tbl">
+          <thead>
+            <tr><th>应用</th><th>Client ID</th><th>回调地址</th><th>类型</th><th>创建时间</th></tr>
+          </thead>
+          <tbody>
+          {{range .Clients}}
+            <tr>
+              <td>
+                <a class="em" href="{{$.Prefix}}/admin/clients/{{.ClientID}}">{{if .ClientName}}{{.ClientName}}{{else}}{{.ClientID}}{{end}}</a>
+                <div class="nm">{{join .Scope}}</div>
+              </td>
+              <td class="id">{{.ClientID}}</td>
+              <td class="id">{{range $i, $u := .RedirectURIs}}{{if $i}}<br>{{end}}{{shortURL $u}}{{end}}</td>
+              <td>
+                {{if eq .TokenEndpointAuthMethod "none"}}
+                  <span class="tag">公共 + PKCE</span>
+                {{else}}
+                  <span class="tag plain">机密</span>
+                {{end}}
+                {{if .SkipConsent}}<span class="tag plain">免同意</span>{{end}}
+              </td>
+              <td class="id">{{fmtTime .CreatedAt}}</td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="empty">{{if .Query}}没有匹配「{{.Query}}」的应用{{else}}还没有接入应用{{end}}</div>
+      {{end}}
+    </section>
+    <p class="hint">每个自托管服务对应一个客户端。公共客户端（纯前端/移动端）用 <code>none</code> + PKCE，服务端应用用 <code>client_secret_basic</code>。</p>
+{{template "admin_foot" .}}{{end}}

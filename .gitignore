@@ -1,0 +1,29 @@
+# ---- 编译产物 ----
+# build.sh 交叉编译出的 linux 二进制，只用于塞进 scratch 镜像，不入库
+/ianua
+/oryui
+*.exe
+
+# ---- 运行时数据 ----
+# 正常情况数据卷在 /Users/mahoo/AppData/ory，这里做兜底，防止误提交 SQLite
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+
+# ---- 密钥 / 本地环境 ----
+.env
+.env.*
+!.env.example
+
+# ---- 编辑器与系统 ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ---- 构建与测试临时目录 ----
+/tmp/
+/dist/
+/logs/
+*.log

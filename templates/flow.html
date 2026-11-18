@@ -1,0 +1,38 @@
+{{template "head" .}}
+    <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
+    {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
+
+    {{if .Flow}}{{if .Flow.Error}}<div class="block">{{.Flow.Error.Message}}</div>{{end}}{{end}}
+    {{range .Messages}}<div class="block">{{.Text}}</div>{{end}}
+
+    {{if .Flow}}
+    {{if eq .Kind "registration"}}<p class="hint">邮箱将作为登录账号，注册后需要验证。</p>{{end}}
+    {{if eq .Kind "recovery"}}<p class="hint">输入注册邮箱，我们会发送验证码，用它来设置新密码。</p>{{end}}
+    {{if eq .Kind "verification"}}<p class="hint">输入发送到邮箱的验证码，完成地址验证。</p>{{end}}
+    <form action="{{.Flow.UI.Action}}" method="{{.Flow.UI.Method}}" novalidate>
+      {{.Nodes}}
+    </form>
+    {{end}}
+
+    {{if eq .Kind "login"}}
+    <nav class="links">
+      <a href="{{.Prefix}}/registration">创建账号</a>
+      <a href="{{.Prefix}}/recovery">忘记密码</a>
+    </nav>
+    {{end}}
+
+    {{if eq .Kind "registration"}}
+    <nav class="links"><a href="{{.Prefix}}/login">已有账号，去登录</a></nav>
+    {{end}}
+
+    {{if eq .Kind "recovery"}}
+    <nav class="links"><a href="{{.Prefix}}/login">返回登录</a></nav>
+    {{end}}
+
+    {{if eq .Kind "settings"}}
+    <nav class="links">
+      <a href="{{.Prefix}}/">返回账户中心</a>
+      <a href="{{.Prefix}}/logout">退出登录</a>
+    </nav>
+    {{end}}
+{{template "foot" .}}

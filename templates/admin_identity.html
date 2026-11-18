@@ -1,0 +1,146 @@
+{{define "admin_identity.html"}}{{template "admin_head" .}}
+    {{if .Ident}}
+    <div class="row" style="margin-bottom:20px">
+      {{if eq .Ident.State "active"}}
+      <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/state">
+        {{template "csrf" .}}
+        <input type="hidden" name="state" value="inactive">
+        <button class="b" type="submit">停用账号</button>
+      </form>
+      {{else}}
+      <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/state">
+        {{template "csrf" .}}
+        <input type="hidden" name="state" value="active">
+        <button class="b" type="submit">启用账号</button>
+      </form>
+      {{end}}
+      <a class="b" href="{{.Prefix}}/admin/identities">返回列表</a>
+    </div>
+
+    <div class="grid2" style="margin-bottom:20px">
+      <section class="panel">
+        <div class="panel-h"><h2>基本资料</h2></div>
+        <div class="panel-b">
+          <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/traits">
+            {{template "csrf" .}}
+            <div class="field">
+              <label class="label" for="email">邮箱</label>
+              <input class="input" id="email" name="email" type="email" value="{{trait .Ident.Traits "email"}}" required>
+            </div>
+            <div class="grid2" style="gap:12px">
+              <div class="field">
+                <label class="label" for="first">名</label>
+                <input class="input" id="first" name="first" value="{{namepart .Ident.Traits "first"}}">
+              </div>
+              <div class="field">
+                <label class="label" for="last">姓</label>
+                <input class="input" id="last" name="last" value="{{namepart .Ident.Traits "last"}}">
+              </div>
+            </div>
+            <button class="b primary" type="submit">保存资料</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h"><h2>账号信息</h2></div>
+        <div class="panel-b">
+          <dl class="kv">
+            <dt>身份 ID</dt><dd><code>{{.Ident.ID}}</code></dd>
+            <dt>状态</dt>
+            <dd>{{if eq .Ident.State "active"}}<span class="tag">启用</span>{{else}}<span class="tag off">停用</span>{{end}}</dd>
+            <dt>Schema</dt><dd>{{.Ident.SchemaID}}</dd>
+            <dt>创建</dt><dd>{{fmtTime .Ident.CreatedAt}}</dd>
+            <dt>更新</dt><dd>{{fmtTime .Ident.UpdatedAt}}</dd>
+            <dt>登录凭据</dt>
+            <dd>
+              {{range $k, $v := .Ident.Credentials}}<span class="tag mono">{{$k}}</span> {{end}}
+              {{if not .Ident.Credentials}}<span class="tag plain">无</span>{{end}}
+            </dd>
+            <dt>地址</dt>
+            <dd>
+              {{range .Ident.VerifiableAddresses}}
+                {{.Value}} <span class="tag plain">{{addrStatus .Status}}</span><br>
+              {{else}}—{{end}}
+            </dd>
+          </dl>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel" style="margin-bottom:20px">
+      <div class="panel-h">
+        <h2>活跃会话（{{len .Sessions}}）</h2>
+        {{if .Sessions}}
+        <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/sessions/revoke-all">
+          {{template "csrf" .}}
+          <button class="b sm danger" type="submit" onclick="return confirm('注销该用户的全部会话？')">全部注销</button>
+        </form>
+        {{end}}
+      </div>
+      {{if .Sessions}}
+      <div class="scroll">
+        <table class="tbl">
+          <thead><tr><th>会话</th><th>签发</th><th>过期</th><th>AAL</th><th style="text-align:right">操作</th></tr></thead>
+          <tbody>
+          {{range .Sessions}}
+            <tr>
+              <td class="id">{{short .ID}}</td>
+              <td class="id">{{fmtTime .IssuedAt}}</td>
+              <td class="id">{{fmtTime .ExpiresAt}}</td>
+              <td><span class="tag plain">{{.AAL}}</span></td>
+              <td style="text-align:right">
+                <form method="post" action="{{$.Prefix}}/admin/sessions/{{.ID}}/revoke">
+                  {{template "csrf" $}}
+                  <input type="hidden" name="identity" value="{{$.Ident.ID}}">
+                  <button class="b sm" type="submit">注销</button>
+                </form>
+              </td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="empty">当前没有会话</div>
+      {{end}}
+    </section>
+
+    <div class="grid2">
+      <section class="panel">
+        <div class="panel-h"><h2>重置密码</h2></div>
+        <div class="panel-b">
+          <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/password">
+            {{template "csrf" .}}
+            <div class="field">
+              <label class="label" for="password">新密码</label>
+              <input class="input" id="password" name="password" type="password" minlength="8" autocomplete="new-password" required>
+              <p class="hint">至少 8 位。保存后该账号已有的会话会被全部注销。</p>
+            </div>
+            <button class="b primary" type="submit">设置新密码</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="panel danger-zone">
+        <div class="panel-h"><h2>删除账号</h2></div>
+        <div class="panel-b">
+          <p class="hint" style="margin-bottom:12px">
+            身份、凭据与全部会话立即清除，无法恢复。该用户已授权的应用会失去登录能力。
+          </p>
+          <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/delete">
+            {{template "csrf" .}}
+            <button class="b danger" type="submit" onclick="return confirm('确定删除 {{trait .Ident.Traits "email"}}？此操作不可撤销。')">删除用户</button>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <details style="margin-top:20px">
+      <summary style="cursor:pointer; font-size:12.5px; color:var(--muted)">原始 traits（调试用）</summary>
+      <pre class="pre" style="margin-top:10px">{{json .Ident.Traits}}</pre>
+    </details>
+    {{else}}
+    <div class="empty">没找到这个用户</div>
+    {{end}}
+{{template "admin_foot" .}}{{end}}

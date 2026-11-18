@@ -1,0 +1,73 @@
+{{define "admin_dashboard.html"}}{{template "admin_head" .}}
+    <div class="cards">
+      <div class="stat">
+        <div class="k">用户</div>
+        <div class="v">{{index .Counts "identities"}}</div>
+        <div class="n">其中 {{index .Counts "active"}} 个启用</div>
+      </div>
+      <div class="stat">
+        <div class="k">接入应用</div>
+        <div class="v">{{index .Counts "clients"}}</div>
+        <div class="n">OIDC 客户端</div>
+      </div>
+      <div class="stat">
+        <div class="k">邮件</div>
+        <div class="v">{{index .Counts "mail"}}</div>
+        <div class="n">最近 20 封</div>
+      </div>
+    </div>
+
+    <section class="panel" style="margin-bottom:20px">
+      <div class="panel-h">
+        <h2>最近用户</h2>
+        <a class="b sm" href="{{.Prefix}}/admin/identities">全部用户</a>
+      </div>
+      {{if .Identities}}
+      <div class="scroll">
+        <table class="tbl">
+          <thead><tr><th>用户</th><th>状态</th><th>创建时间</th></tr></thead>
+          <tbody>
+          {{range .Identities}}
+            <tr>
+              <td>
+                <a class="em" href="{{$.Prefix}}/admin/identities/{{.ID}}">{{trait .Traits "email"}}</a>
+                <div class="nm">{{displayName .Traits}}</div>
+              </td>
+              <td>{{if eq .State "active"}}<span class="tag">启用</span>{{else}}<span class="tag off">停用</span>{{end}}</td>
+              <td class="id">{{fmtTime .CreatedAt}}</td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="empty">还没有用户</div>
+      {{end}}
+    </section>
+
+    <section class="panel">
+      <div class="panel-h">
+        <h2>最近邮件</h2>
+        <a class="b sm" href="{{.Prefix}}/admin/mail">全部</a>
+      </div>
+      {{if .Msgs}}
+      <div class="scroll">
+        <table class="tbl">
+          <thead><tr><th>收件人</th><th>主题</th><th>状态</th><th>时间</th></tr></thead>
+          <tbody>
+          {{range .Msgs}}
+            <tr>
+              <td>{{.Recipient}}</td>
+              <td>{{mailSubject .Subject .TemplateType}}</td>
+              <td><span class="tag plain">{{mailStatus .Status}}</span></td>
+              <td class="id">{{fmtTime .CreatedAt}}</td>
+            </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <div class="empty">暂无邮件记录</div>
+      {{end}}
+    </section>
+{{template "admin_foot" .}}{{end}}
