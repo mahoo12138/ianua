@@ -1,15 +1,20 @@
 # ianua — 自建身份门户
 
-统一登录入口 + OIDC IdP。Kratos 管用户身份（注册/登录/找回/MFA/passkey），
-Hydra 发 OIDC token，nginx 做单域名子路径分流，`ianua` 本身是自建的 Go 单二进制，
-承接全部页面（登录、注册、账户设置、授权确认、登出、管理后台）。
+统一登录入口 + OIDC IdP 的前端。Kratos 管用户身份（注册/登录/找回/MFA/passkey），
+Hydra 发 OIDC token，`ianua` 是自建的 Go 单二进制，渲染全部页面（登录、注册、账户设置、
+授权确认、登出、管理后台），**零第三方依赖**（标准库 + embed 模板）。
 
-> **命名说明**：项目名 `ianua`（拉丁语「门」），但当前部署标识仍为 `oryui`
-> ——镜像名、容器名、compose 服务名、nginx 上游都是 `oryui`。整体改名会牵动
-> nginx 的 `proxy_pass $ui_up`，留作独立一次提交，避免和目录重排混在一起。
+> **命名**：项目名 `ianua`（拉丁语「门」，与 `pontis`「桥」同族）。当前部署标识仍为
+> `oryui`——镜像名、容器名、compose 服务名、nginx 上游都是 `oryui`。整体改名会牵动
+> `proxy_pass $ui_up`，留作独立一次改动，避免和目录重排混在一起。
 >
-> **位置**：代码在本仓库，数据卷在 `/Users/mahoo/AppData/ory`（不进版本控制）。
-> 部署规范见 `/Users/mahoo/Documents/Apps/README.md`。
+> **部署位置**：本仓库只有源码。部署清单在 `/Users/mahoo/Documents/Apps/ianua/`
+> （compose + kratos/hydra/nginx 配置），数据卷在 `/Users/mahoo/AppData/ory`。
+> 遵循 `Apps`（部署）/ `Projects`（源码）两层分离的约定。
+>
+> **为什么前缀不在代码里**：`/ui` 不硬编码，全部从 `UI_BASE_PATH` 环境变量读。
+> 所以将来搬子域时这个仓库一行都不用改——要改的三处（`deploy/nginx.conf`、
+> `kratos.yml` 的 6 处 `ui_url`、compose 的 `UI_BASE_PATH`）都在部署侧。
 
 ## 服务信息
 
@@ -37,7 +42,7 @@ Kratos / Hydra / oryui 均用 `expose` 只在 compose 内网，不映射宿主�
 
 ```
 ianua/
-├── main.go                   # ★ UI：配置、路由、模板与静态资源 embed
+├── main.go                   # ★ 配置、路由、模板与静态资源 embed
 ├── kratos.go                 # Kratos API 客户端、browser flow 拉取、claims 摊平
 ├── hydra.go                  # Hydra login/consent/logout 三个 challenge 的桥接
 ├── render.go                 # ui.nodes → HTML（含中文字段标签、分组标题）
@@ -46,17 +51,20 @@ ianua/
 │                             # _admin / admin_*（后台布局与各页面）
 ├── Dockerfile                # FROM scratch，只 COPY 二进制
 ├── build.sh                  # 本机交叉编译 + docker build
-├── compose.yaml              # 6 个服务：kratos(-migrate) hydra(-migrate) oryui nginx mailpit
-├── deploy/
-│   ├── kratos/kratos.yml     # 单域名子路径版配置 + identity.schema.json
-│   ├── hydra/hydra.yml       # issuer 在根路径，login/consent/logout 指到 /ui/*
-│   └── nginx/nginx.conf      # 四条 location：/kratos/ strip、/ui/ strip、= / 302、其余 → hydra
-└── scripts/set_upstream.py   # 幂等切换/回滚 Zoraxy 上游
+├── .dockerignore             # 镜像只带二进制，其余全排除
+└── .gitignore                # 二进制 / SQLite / 本地环境文件
 ```
 
-`deploy/` 里的配置和代码是**强耦合**的：`/ui` 这个前缀同时出现在
-`deploy/nginx/nginx.conf`、`deploy/kratos/kratos.yml`（6 处 `ui_url`）和
-`compose.yaml` 的 `UI_BASE_PATH`。将来搬子域时必须三处同改，所以放在同一个仓库里。
+部署侧（不在本仓库）：
+
+```
+/Users/mahoo/Documents/Apps/ianua/
+├── docker-compose.yml        # 6 个服务：kratos(-migrate) hydra(-migrate) oryui nginx mailpit
+├── kratos/kratos.yml         # 单域名子路径版配置 + identity.schema.json
+├── hydra/hydra.yml           # issuer 在根路径，login/consent/logout 指到 /ui/*
+├── nginx/nginx.conf          # 四条 location：/kratos/ strip、/ui/ strip、= / 302、其余 → hydra
+└── set_upstream.py           # 幂等切换/回滚 Zoraxy 上游
+```
 
 ## 自建 UI（oryui）
 
@@ -208,8 +216,13 @@ selfservice:
 
 ```sh
 cd /Users/mahoo/Projects/ianua
-./build.sh                 # 交叉编译 linux/arm64 + docker build → oryui:1.0.0
-docker compose up -d oryui # 改了代码后只需这一步
+./build.sh                     # 交叉编译 linux/arm64 + docker build → oryui:1.0.0
+
+cd /Users/mahoo/Documents/Apps/ianua
+docker compose up -d oryui     # 改了代码后只需这一步（镜像已在上面打好）
+
+# 或者一步到位，让 compose 自己 build（build.context 已指向源码目录）
+docker compose up -d --build oryui
 ```
 
 改了模板/样式也要重新 `./build.sh`（资源是 embed 进二进制的）。
@@ -290,7 +303,7 @@ Zoraxy 只做一件事：把 `auth.mahoo12138.cn` **整个域名**透传到 `172
 ## 常用命令
 
 ```sh
-cd /Users/mahoo/Projects/ianua
+cd /Users/mahoo/Documents/Apps/ianua
 docker compose ps
 docker compose logs -f oryui kratos hydra
 curl -s https://auth.mahoo12138.cn/.well-known/openid-configuration | jq .issuer
