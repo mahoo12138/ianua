@@ -1,0 +1,15 @@
+# syntax=docker/dockerfile:1
+#
+# 只打包已编译好的二进制，供 ./build.sh 使用。
+# 目的：本机交叉编译（2 秒）替代拉取 golang 镜像（250MB+ 构建缓存）。
+# 用法：build.sh 会先产出 ./ianua，然后 docker build -f Dockerfile.prebuilt .
+
+FROM scratch
+
+COPY ianua /ianua
+
+USER 10001:10001
+
+EXPOSE 3000
+
+ENTRYPOINT ["/ianua"]

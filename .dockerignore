@@ -1,4 +1,23 @@
-# 镜像只 COPY 交叉编译好的二进制（scratch 基础镜像），
-# 其余一切都应排除，避免 build context 无谓地变大。
-*
-!ianua
+# 构建上下文只需要「源码」或「已编译二进制」，其余全部排除，
+# 既避免把密钥/数据误打进镜像，也让上下文尽量小。
+
+.git
+.gitignore
+
+# 密钥与本地配置
+.env
+.env.*
+
+# 运行时数据（DATA_DIR 指向仓库内时）
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# 文档与运维脚本，不影响镜像
+README.md
+LICENSE
+scripts/
+
+# 系统垃圾
+.DS_Store

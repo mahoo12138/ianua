@@ -1,0 +1,200 @@
+# ianua —— Ory Kratos + Hydra 的自建身份门户
+#
+# 两个域名共用这一套容器：
+#   ${ID_DOMAIN}    用户看到的门户：UI 在根路径，/kratos/ 交给 Kratos
+#   ${AUTH_DOMAIN}  OIDC 协议域：issuer 在根路径，端点全部给 Hydra
+#
+# 为什么必须两个域（而不是一个域的子路径）：
+#   1. Kratos 的 ory_kratos_session 是 host-only cookie → UI 必须与 Kratos 同域；
+#   2. Hydra 的 issuer 必须占根路径（RFC 8414 规定 discovery 在 <issuer>/.well-known/…），
+#      同一域名再塞 UI 就只能加前缀，而 issuer 一旦带前缀，所有 OIDC 客户端的
+#      发现文档都会失配。
+#
+# 所有域名、密钥、SMTP 都来自 .env：
+#   cp .env.example .env && ./scripts/gen-env.sh
+#
+#   docker compose up -d --build      # 首次
+#   docker compose up -d              # 之后
+
+name: ianua
+
+# ---------------------------------------------------------------------------
+# Kratos 的环境变量。Kratos 会对每个已知配置键反查环境变量名，所以
+# base_url / ui_url 这类本身含下划线的键也能被正确覆盖（已实测）。
+# ---------------------------------------------------------------------------
+x-kratos-env: &kratos-env
+  DSN: "sqlite:///var/lib/sqlite/db.sqlite?_fk=true&_journal=WAL&mode=rwc"
+
+  # ---- 密钥（gen-env.sh 生成；换了它，所有 session 立即失效）----
+  SECRETS_COOKIE: "${SECRETS_COOKIE:?缺少 SECRETS_COOKIE，请运行 ./scripts/gen-env.sh}"
+  SECRETS_CIPHER: "${SECRETS_CIPHER:?缺少 SECRETS_CIPHER，请运行 ./scripts/gen-env.sh}"
+
+  # ---- 对外 URL ----
+  SERVE_PUBLIC_BASE_URL: "https://${ID_DOMAIN:?缺少 ID_DOMAIN，请在 .env 中设置}/kratos/"
+  SERVE_PUBLIC_CORS_ALLOWED_ORIGINS: "https://${ID_DOMAIN}"
+  SELFSERVICE_DEFAULT_BROWSER_RETURN_URL: "https://${ID_DOMAIN}/welcome"
+  SELFSERVICE_ALLOWED_RETURN_URLS: "https://${ID_DOMAIN}"
+  SELFSERVICE_FLOWS_ERROR_UI_URL: "https://${ID_DOMAIN}/error"
+  SELFSERVICE_FLOWS_LOGIN_UI_URL: "https://${ID_DOMAIN}/login"
+  SELFSERVICE_FLOWS_REGISTRATION_UI_URL: "https://${ID_DOMAIN}/registration"
+  SELFSERVICE_FLOWS_RECOVERY_UI_URL: "https://${ID_DOMAIN}/recovery"
+  SELFSERVICE_FLOWS_VERIFICATION_UI_URL: "https://${ID_DOMAIN}/verification"
+  SELFSERVICE_FLOWS_VERIFICATION_AFTER_DEFAULT_BROWSER_RETURN_URL: "https://${ID_DOMAIN}/welcome"
+  SELFSERVICE_FLOWS_SETTINGS_UI_URL: "https://${ID_DOMAIN}/settings"
+  SELFSERVICE_FLOWS_LOGOUT_AFTER_DEFAULT_BROWSER_RETURN_URL: "https://${ID_DOMAIN}/login"
+
+  # ---- WebAuthn / Passkey ----
+  # rp.id 必须等于页面所在域，且凭据与它绑定：换域后已注册的通行密钥全部失效。
+  SELFSERVICE_METHODS_WEBAUTHN_CONFIG_RP_ID: "${ID_DOMAIN}"
+  SELFSERVICE_METHODS_WEBAUTHN_CONFIG_RP_ORIGINS: "https://${ID_DOMAIN}"
+  SELFSERVICE_METHODS_WEBAUTHN_CONFIG_RP_DISPLAY_NAME: "${SITE_NAME:-ianua}"
+  SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ID: "${ID_DOMAIN}"
+  SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_ORIGINS: "https://${ID_DOMAIN}"
+  SELFSERVICE_METHODS_PASSKEY_CONFIG_RP_DISPLAY_NAME: "${SITE_NAME:-ianua}"
+  SELFSERVICE_METHODS_TOTP_CONFIG_ISSUER: "${SITE_NAME:-ianua}"
+
+  # ---- 邮件 ----
+  COURIER_SMTP_CONNECTION_URI: "${COURIER_SMTP_CONNECTION_URI}"
+  COURIER_SMTP_FROM_ADDRESS: "${COURIER_SMTP_FROM_ADDRESS}"
+  COURIER_SMTP_FROM_NAME: "${SITE_NAME:-ianua}"
+
+# ---------------------------------------------------------------------------
+# Hydra 的环境变量
+# ---------------------------------------------------------------------------
+x-hydra-env: &hydra-env
+  DSN: "sqlite:///mnt/sqlite/db.sqlite?_fk=true&mode=rwc"
+  SECRETS_SYSTEM: "${SECRETS_SYSTEM:?缺少 SECRETS_SYSTEM，请运行 ./scripts/gen-env.sh}"
+  OIDC_SUBJECT_IDENTIFIERS_PAIRWISE_SALT: "${PAIRWISE_SALT:?缺少 PAIRWISE_SALT，请运行 ./scripts/gen-env.sh}"
+  URLS_SELF_ISSUER: "https://${AUTH_DOMAIN:?缺少 AUTH_DOMAIN，请在 .env 中设置}"
+  # 浏览器实际跳转的页面都在 UI 域
+  URLS_LOGIN: "https://${ID_DOMAIN}/login"
+  URLS_CONSENT: "https://${ID_DOMAIN}/consent"
+  URLS_LOGOUT: "https://${ID_DOMAIN}/logout"
+  URLS_DEVICE_VERIFICATION: "https://${ID_DOMAIN}/device/verify"
+  URLS_DEVICE_SUCCESS: "https://${ID_DOMAIN}/device/success"
+
+services:
+  # ---------- Kratos：身份、登录、session ----------
+  kratos-migrate:
+    image: oryd/kratos:${ORY_VERSION:-v26.2.0}
+    environment: *kratos-env
+    volumes:
+      - "${DATA_DIR:-./data}/kratos:/var/lib/sqlite"
+      - "./deploy/kratos:/etc/config/kratos:ro"
+    command: -c /etc/config/kratos/kratos.yml migrate sql -e --yes
+    restart: on-failure
+
+  kratos:
+    image: oryd/kratos:${ORY_VERSION:-v26.2.0}
+    restart: unless-stopped
+    depends_on:
+      kratos-migrate:
+        condition: service_completed_successfully
+    expose:
+      - "4433"   # public，经 nginx 暴露为 <ID_DOMAIN>/kratos/
+      - "4434"   # admin，只在容器网络内
+    environment: *kratos-env
+    command: serve -c /etc/config/kratos/kratos.yml --watch-courier
+    volumes:
+      - "${DATA_DIR:-./data}/kratos:/var/lib/sqlite"
+      - "./deploy/kratos:/etc/config/kratos:ro"
+    healthcheck:
+      # Ory 的 health 端点不受 base_url 前缀影响，始终在根路径
+      test: ["CMD", "wget", "-qO-", "http://localhost:4433/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ---------- Hydra：OAuth2 / OIDC 授权服务器 ----------
+  hydra-migrate:
+    image: oryd/hydra:${ORY_VERSION:-v26.2.0}
+    environment: *hydra-env
+    volumes:
+      - "${DATA_DIR:-./data}/hydra:/mnt/sqlite"
+      - "./deploy/hydra:/etc/config/hydra:ro"
+    command: migrate -c /etc/config/hydra/hydra.yml sql -e --yes
+    restart: on-failure
+
+  hydra:
+    image: oryd/hydra:${ORY_VERSION:-v26.2.0}
+    restart: unless-stopped
+    depends_on:
+      hydra-migrate:
+        condition: service_completed_successfully
+    expose:
+      - "4444"   # public，经 nginx 暴露为 AUTH_DOMAIN 根路径
+      - "4445"   # admin，只在容器网络内
+    environment: *hydra-env
+    command: serve -c /etc/config/hydra/hydra.yml all
+    volumes:
+      - "${DATA_DIR:-./data}/hydra:/mnt/sqlite"
+      - "./deploy/hydra:/etc/config/hydra:ro"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4444/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ---------- 本项目的全部页面：登录/注册/找回/验证/设置/consent/登出 + 管理后台 ----------
+  ianua:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ianua:${IANUA_VERSION:-1.1.0}
+    restart: unless-stopped
+    depends_on:
+      kratos:
+        condition: service_healthy
+      hydra:
+        condition: service_healthy
+    expose:
+      - "3000"
+    environment:
+      KRATOS_PUBLIC_URL: "http://kratos:4433"
+      KRATOS_ADMIN_URL: "http://kratos:4434"
+      HYDRA_ADMIN_URL: "http://hydra:4445"
+      PUBLIC_BASE_URL: "https://${ID_DOMAIN}"
+      # UI 挂载前缀。默认根路径；若想复用同一个域挂在子路径下，填 /ui 即可，代码无需改动。
+      UI_BASE_PATH: "${UI_BASE_PATH:-/}"
+      # 能进管理后台的 Kratos 账号邮箱，逗号分隔，留空则关闭后台入口
+      ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
+      # 内存护栏：常态 3~10MB，异常场景也不会把宿主机吃穿
+      GOMEMLIMIT: "64MiB"
+      GOGC: "60"
+    healthcheck:
+      # scratch 镜像里没有 wget/curl，用二进制自带的探针模式
+      test: ["CMD", "/ianua", "-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # ---------- nginx：双域分流 ----------
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - kratos
+      - hydra
+      - ianua
+    ports:
+      - "${HTTP_PORT:-18086}:80"
+    environment:
+      ID_DOMAIN: "${ID_DOMAIN}"
+      AUTH_DOMAIN: "${AUTH_DOMAIN}"
+    volumes:
+      # 官方镜像会把 templates/*.template 用 envsubst 渲染到 /etc/nginx/conf.d/
+      - "./deploy/nginx/templates:/etc/nginx/templates:ro"
+
+  # ---------- 本地收信：默认投递目标，上线时把 .env 的 SMTP 换成真实邮箱 ----------
+  mailpit:
+    image: axllent/mailpit:${MAILPIT_VERSION:-latest}
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_PORT:-13012}:8025"
+
+networks:
+  default:
+    name: ianua

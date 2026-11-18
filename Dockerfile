@@ -1,22 +1,36 @@
-# ianua —— 自建身份门户（Kratos + Hydra 的前端）的运行时镜像
+# syntax=docker/dockerfile:1
 #
-# 注意：这里**不做 go build**。
-# 二进制由 build.sh 在本机交叉编译（GOOS=linux GOARCH=<本机架构> CGO=0）后 COPY 进来。
-# 原因：golang 官方镜像 ~800MB，叠加 go build cache 动辄 3-5GB，
-#       本机磁盘曾经因此被撑爆导致 OrbStack 整个停摆。本地交叉编译只需 2 秒。
+# 默认镜像：多阶段自编译，`docker compose up -d --build` 开箱可用。
+# 首次构建会拉取 golang:1.24-alpine（约 250MB，之后走缓存）。
 #
-# 镜像：scratch（无 shell / 无 libc），约 13MB，容器常驻内存 ~5MB。
+# 如果你不想让 Go 工具链占磁盘，用 ./build.sh 走本地交叉编译 + Dockerfile.prebuilt，
+# 只需 2 秒，产出同样的镜像。
 
+# ---------- 构建 ----------
+FROM golang:1.24-alpine AS build
+
+WORKDIR /src
+ENV CGO_ENABLED=0
+
+COPY go.mod ./
+COPY *.go ./
+COPY templates ./templates
+
+# BuildKit 会注入 TARGETARCH，交叉编译到目标平台；普通 docker build 下回退到 amd64
+ARG TARGETARCH
+RUN GOOS=linux GOARCH="${TARGETARCH:-amd64}" \
+    go build -trimpath -ldflags="-s -w" -o /out/ianua .
+
+# ---------- 运行 ----------
+# scratch：无 shell、无 libc，攻击面最小，镜像约 13MB
 FROM scratch
 
-COPY ianua /ianua
+COPY --from=build /out/ianua /ianua
 
-# 非 root 运行（scratch 里没有 /etc/passwd，只能用数字 uid）
+# 非 root 运行（scratch 里没有 /etc/passwd，只能写数字 uid）
 USER 10001:10001
+
 EXPOSE 3000
 
-# 健康检查：镜像里没有 wget/curl，用二进制自带的探针模式
-# healthcheck:
-#   test: ["CMD", "/ianua", "-health"]
-
+# 健康检查由 compose 定义：scratch 里没有 wget/curl，用二进制自带的 -health 探针
 ENTRYPOINT ["/ianua"]

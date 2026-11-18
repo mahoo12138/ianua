@@ -4,7 +4,8 @@
 *.exe
 
 # ---- 运行时数据 ----
-# 正常情况数据卷在 /Users/mahoo/AppData/ory，这里做兜底，防止误提交 SQLite
+# DATA_DIR 指向仓库内时的兜底，防止误提交 SQLite
+data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
