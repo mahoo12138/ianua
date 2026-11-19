@@ -21,11 +21,16 @@ ARG TARGETARCH
 RUN GOOS=linux GOARCH="${TARGETARCH:-amd64}" \
     go build -trimpath -ldflags="-s -w" -o /out/ianua .
 
+# /data 供主题选择等本地状态挂卷（compose 的 ianua-data:/data）。
+# 预建目录并设好属主，named volume 首次挂载会继承这份所有权
+RUN mkdir -p /data && touch /data/.keep && chown -R 10001:10001 /data
+
 # ---------- 运行 ----------
 # scratch：无 shell、无 libc，攻击面最小，镜像约 13MB
 FROM scratch
 
 COPY --from=build /out/ianua /ianua
+COPY --from=build --chown=10001:10001 /data /data
 
 # 非 root 运行（scratch 里没有 /etc/passwd，只能写数字 uid）
 USER 10001:10001

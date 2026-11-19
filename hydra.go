@@ -82,7 +82,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req hydraLoginReq
 	if err := hydraGet("/oauth2/auth/requests/login", url.Values{"login_challenge": {ch}}, &req); err != nil {
 		log.Printf("hydra login request: %v", err)
-		render(w, "error.html", &PageData{Title: "登录请求失效", Kind: "error", Error: "这个登录链接已过期或已被使用，请回到应用重新发起登录。"})
+		render(w, "error.html", &PageData{Title: "登录请求失效", Kind: "error", Error: "这个登录链接已过期或已被使用，请回到应用重新发起登录。", Theme: pickTheme(w, r, "")})
 		return
 	}
 
@@ -117,13 +117,15 @@ func handleLogin(w http.ResponseWriter, r *http.Request) {
 	flow, err := startFlow(w, "login", cookieOf(r), back)
 	if err != nil {
 		log.Printf("start login flow: %v", err)
-		render(w, "error.html", &PageData{Title: "无法开始登录", Kind: "error", Error: err.Error()})
+		render(w, "error.html", &PageData{Title: "无法开始登录", Kind: "error", Error: err.Error(), Theme: pickTheme(w, r, "")})
 		return
 	}
 
 	d := flowPageData(flow, "login", req.Client.ClientName)
 	d.Challenge = ch
 	d.ClientID = req.Client.ClientID
+	// 该应用绑定了专属主题时，种 ianua_theme cookie，注册/找回等后续页保持同一套皮肤
+	d.Theme = pickTheme(w, r, req.Client.ClientID)
 	render(w, "flow.html", d)
 }
 
@@ -159,7 +161,7 @@ func handleConsent(w http.ResponseWriter, r *http.Request) {
 	var req hydraConsentReq
 	if err := hydraGet("/oauth2/auth/requests/consent", url.Values{"consent_challenge": {ch}}, &req); err != nil {
 		log.Printf("hydra consent request: %v", err)
-		render(w, "error.html", &PageData{Title: "授权请求失效", Kind: "error", Error: "这个授权请求已过期，请回到应用重新发起。"})
+		render(w, "error.html", &PageData{Title: "授权请求失效", Kind: "error", Error: "这个授权请求已过期，请回到应用重新发起。", Theme: pickTheme(w, r, "")})
 		return
 	}
 
@@ -209,6 +211,7 @@ func handleConsent(w http.ResponseWriter, r *http.Request) {
 		ClientID:   req.Client.ClientID,
 		Scopes:     scopeItems(req.RequestedScope),
 		Session:    sess,
+		Theme:      pickTheme(w, r, req.Client.ClientID),
 	}
 	if id != nil {
 		d.Identity = id.Traits
@@ -250,7 +253,7 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 		var req hydraLogoutReq
 		if err := hydraGet("/oauth2/auth/requests/logout", url.Values{"logout_challenge": {ch}}, &req); err != nil {
 			log.Printf("hydra logout request: %v", err)
-			render(w, "error.html", &PageData{Title: "登出请求失效", Kind: "error", Error: "这个登出链接已过期，请回到应用重新操作。"})
+			render(w, "error.html", &PageData{Title: "登出请求失效", Kind: "error", Error: "这个登出链接已过期，请回到应用重新操作。", Theme: pickTheme(w, r, "")})
 			return
 		}
 		if r.Method == http.MethodPost {
@@ -272,6 +275,7 @@ func handleLogout(w http.ResponseWriter, r *http.Request) {
 			ClientID:   req.Client.ClientID,
 			Subject:    req.Subject,
 			Session:    whoami(cookieOf(r)),
+			Theme:      pickTheme(w, r, req.Client.ClientID),
 		})
 		return
 	}

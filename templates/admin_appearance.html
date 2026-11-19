@@ -1,0 +1,69 @@
+{{define "admin_appearance.html"}}{{template "admin_head" .}}
+    <section class="panel">
+      <div class="panel-h">
+        <h2>门户主题</h2>
+        <span class="tag">当前默认：{{themeLabel .DefaultTheme}}</span>
+      </div>
+      <div class="panel-b">
+        <p class="hint" style="margin:0 0 16px">主题作用于登录、注册、找回、验证、授权同意、账户中心等门户页面，切换即时生效。点「预览」在新标签打开登录页（预览不改变默认值）。</p>
+        <div class="themes">
+          {{range .Themes}}
+          <div class="theme{{if eq .Name $.DefaultTheme}} on{{end}}">
+            <div class="swatch">{{range .Swatch}}<i style="background:{{.}}"></i>{{end}}</div>
+            <div class="t">{{.Label}}{{if eq .Name $.DefaultTheme}}<span class="tag">默认</span>{{end}}</div>
+            <div class="d">{{.Desc}}</div>
+            <div class="acts">
+              <a class="b sm" href="{{$.Prefix}}/login?theme={{.Name}}" target="_blank" rel="noopener">预览</a>
+              {{if ne .Name $.DefaultTheme}}
+              <form method="post" action="{{$.Prefix}}/admin/appearance">
+                {{template "csrf" $}}
+                <input type="hidden" name="theme" value="{{.Name}}">
+                <button class="b sm primary" type="submit">设为默认</button>
+              </form>
+              {{end}}
+            </div>
+          </div>
+          {{end}}
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" style="margin-top:14px">
+      <div class="panel-h"><h2>按应用覆盖</h2></div>
+      <div class="panel-b">
+        <p class="hint" style="margin:0 0 16px">应用通过 SSO 跳转登录/授权时使用这里绑定的主题；未绑定的应用跟随全局默认。门户自身登录（直接访问 /login）始终使用默认主题。也可以在编辑应用时设置。</p>
+        {{if .Clients}}
+        <div class="scroll">
+          <table class="tbl">
+            <thead>
+              <tr><th>应用</th><th>登录页主题</th></tr>
+            </thead>
+            <tbody>
+            {{range .Clients}}
+            {{$cur := index $.ClientThemes .ClientID}}
+            <tr>
+              <td>
+                <a class="em" href="{{$.Prefix}}/admin/clients/{{.ClientID}}">{{if .ClientName}}{{.ClientName}}{{else}}{{.ClientID}}{{end}}</a>
+                <div class="nm"><code>{{.ClientID}}</code></div>
+              </td>
+              <td>
+                <form method="post" action="{{$.Prefix}}/admin/clients/{{.ClientID}}/theme" class="row">
+                  {{template "csrf" $}}
+                  <select name="theme" class="input" style="width:auto; min-width:160px; height:34px; font-size:13.5px">
+                    <option value="">跟随全局默认</option>
+                    {{range $.Themes}}<option value="{{.Name}}" {{if eq .Name $cur}}selected{{end}}>{{.Label}}</option>{{end}}
+                  </select>
+                  <button class="b sm" type="submit">保存</button>
+                </form>
+              </td>
+            </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{else}}
+        <div class="empty">还没有接入应用。先到「应用」创建一个，再回来绑定主题。</div>
+        {{end}}
+      </div>
+    </section>
+{{template "admin_foot" .}}{{end}}

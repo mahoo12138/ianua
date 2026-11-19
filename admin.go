@@ -602,6 +602,7 @@ func adminClientNew(w http.ResponseWriter, r *http.Request, s *Session) {
 		ResponseTypes:           []string{"code"},
 		TokenEndpointAuthMethod: "client_secret_basic",
 	}
+	d.Themes = themeList()
 	render(w, "admin_client_form.html", d)
 }
 
@@ -617,7 +618,9 @@ func adminClientEdit(w http.ResponseWriter, r *http.Request, s *Session) {
 		if d.Title == "" {
 			d.Title = c.ClientID
 		}
+		d.ClientTheme = uiCfgClientTheme(c.ClientID)
 	}
+	d.Themes = themeList()
 	render(w, "admin_client_form.html", d)
 }
 
@@ -660,6 +663,8 @@ func adminClientCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 	if len(uris) == 0 {
 		d.ErrMsg = "至少填一个回调地址（Redirect URI）"
 		d.Client = clientFromForm(r)
+		d.ClientTheme = r.PostFormValue("theme")
+		d.Themes = themeList()
 		render(w, "admin_client_form.html", d)
 		return
 	}
@@ -670,6 +675,8 @@ func adminClientCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 		}
 		d.ErrMsg = "创建失败：" + err.Error()
 		d.Client = clientFromForm(r)
+		d.ClientTheme = r.PostFormValue("theme")
+		d.Themes = themeList()
 		render(w, "admin_client_form.html", d)
 		return
 	}
@@ -678,6 +685,9 @@ func adminClientCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 		d.ErrMsg = err.Error()
 		render(w, "admin_client_form.html", d)
 		return
+	}
+	if terr := setClientTheme(c.ClientID, r.PostFormValue("theme")); terr != nil {
+		log.Printf("save client theme %s: %v", c.ClientID, terr)
 	}
 	d.Client = &c
 	d.Title = c.ClientName
@@ -697,6 +707,10 @@ func adminClientUpdate(w http.ResponseWriter, r *http.Request, s *Session) {
 		http.Redirect(w, r, flash(basePath+"/admin/clients/"+id, "err", err.Error()), http.StatusSeeOther)
 		return
 	}
+	if terr := setClientTheme(id, r.PostFormValue("theme")); terr != nil {
+		http.Redirect(w, r, flash(basePath+"/admin/clients/"+id, "err", "应用已保存，但主题写入失败："+terr.Error()), http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, flash(basePath+"/admin/clients/"+id, "msg", "已保存"), http.StatusSeeOther)
 }
 
@@ -711,6 +725,54 @@ func adminClientDelete(w http.ResponseWriter, r *http.Request, s *Session) {
 		return
 	}
 	http.Redirect(w, r, flash(basePath+"/admin/clients", "msg", "应用已删除"), http.StatusSeeOther)
+}
+
+// ---------- 外观（登录页主题） ----------
+
+func adminAppearance(w http.ResponseWriter, r *http.Request, s *Session) {
+	d := adminPage(w, r, s, "appearance", "外观")
+	d.Subtitle = "门户登录页主题，可为每个应用单独指定"
+	d.Themes = themeList()
+	d.DefaultTheme = defaultTheme()
+	d.ClientThemes = uiCfgClientThemes()
+	cs, err := listClients("")
+	if err != nil {
+		d.ErrMsg = err.Error()
+	}
+	d.Clients = cs
+	render(w, "admin_appearance.html", d)
+}
+
+func adminAppearanceSetDefault(w http.ResponseWriter, r *http.Request, s *Session) {
+	t := r.PostFormValue("theme")
+	if !validTheme(t) {
+		http.Redirect(w, r, flash(basePath+"/admin/appearance", "err", "未知主题"), http.StatusSeeOther)
+		return
+	}
+	if err := setDefaultTheme(t); err != nil {
+		// 内存里已生效，只是落盘失败：重启会丢，如实告知
+		http.Redirect(w, r, flash(basePath+"/admin/appearance", "err", "已临时生效，但写入配置文件失败："+err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, flash(basePath+"/admin/appearance", "msg", "默认主题已切换为「"+themeLabel(t)+"」"), http.StatusSeeOther)
+}
+
+func adminClientTheme(w http.ResponseWriter, r *http.Request, s *Session) {
+	id := r.PathValue("id")
+	t := r.PostFormValue("theme")
+	if t != "" && !validTheme(t) {
+		http.Redirect(w, r, flash(basePath+"/admin/appearance", "err", "未知主题"), http.StatusSeeOther)
+		return
+	}
+	if err := setClientTheme(id, t); err != nil {
+		http.Redirect(w, r, flash(basePath+"/admin/appearance", "err", "写入配置文件失败："+err.Error()), http.StatusSeeOther)
+		return
+	}
+	if t == "" {
+		http.Redirect(w, r, flash(basePath+"/admin/appearance", "msg", "该应用将跟随全局默认主题"), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, flash(basePath+"/admin/appearance", "msg", "已为应用绑定主题「"+themeLabel(t)+"」"), http.StatusSeeOther)
 }
 
 // ---------- 邮件 ----------

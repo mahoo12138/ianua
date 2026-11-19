@@ -30,7 +30,8 @@ ianua 把这些都做成页面。
 
 - **完整自助流程**：登录、注册、找回密码、邮箱验证、账户设置、授权确认、登出，全中文
 - **三种第二因素/无密码**：Passkey（第一因素，指纹/面容）、WebAuthn 安全密钥（第二因素）、TOTP
-- **管理后台**：用户增删改查、会话注销、OIDC 客户端 CRUD、邮件队列查看
+- **内置登录页主题**：多套页面壳随时切换，还能给每个接入应用绑定专属主题（见下文「登录页主题」）
+- **管理后台**：用户增删改查、会话注销、OIDC 客户端 CRUD、主题外观、邮件队列查看
 - **两种部署形态**：UI 挂根路径（默认），或复用同一个域挂到子路径（`UI_BASE_PATH=/ui`）
 - **仓库无密钥无域名**：所有环境相关的东西走环境变量，配置可以放心公开
 
@@ -150,6 +151,7 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 | `SITE_NAME` | | 显示名（WebAuthn rp.display_name / TOTP 发行者 / 发件人名） |
 | `COURIER_SMTP_*` | | 邮件；默认指向内置 mailpit |
 | `UI_BASE_PATH` | | 默认 `/`。改成 `/ui` 就挂到子路径 |
+| `UI_CONFIG_PATH` | | 主题选择落盘位置，容器内默认 `/data/ui.json`（named volume）。裸跑调试可设 `./data/ui.json` |
 | `HTTP_PORT` | | nginx 的宿主端口，默认 18086 |
 | `DATA_DIR` | | SQLite 存放位置，默认 `./data` |
 
@@ -165,7 +167,8 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 | `/admin/identities` | 用户列表 + 按标识精确搜索；新建用户（可设初始密码） |
 | `/admin/identities/{id}` | 改资料、启用停用、重置密码（同时踢掉旧会话）、注销会话、删除 |
 | `/admin/clients` | OIDC 客户端列表；新建后 `client_secret` 只显示一次 |
-| `/admin/clients/{id}` | 改回调 / scope / 授权类型 / 公共客户端(PKCE) / 跳过同意页；侧栏给出该应用要填的 issuer 与端点 |
+| `/admin/clients/{id}` | 改回调 / scope / 授权类型 / 公共客户端(PKCE) / 跳过同意页 / 登录页主题；侧栏给出该应用要填的 issuer 与端点 |
+| `/admin/appearance` | 登录页主题：切换全局默认、给每个应用绑定专属主题、在线预览 |
 | `/admin/mail` | courier 队列最近 20 封 |
 
 **鉴权**：复用 Kratos session + `ADMIN_EMAILS` 白名单，没有第二套密码。
@@ -174,14 +177,54 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 **写操作防护**：POST-only + 双提交 CSRF + `Origin` 校验；响应带
 `Cache-Control: no-store`、`X-Frame-Options: DENY`。
 
+## 登录页主题
+
+管理后台「外观」(`https://<ID_DOMAIN>/admin/appearance`)可以切换整套门户页面壳，并给单个应用指定专属主题。
+
+内置主题（往 `templates/themes/<name>/theme.html` 丢一个新目录就能加一套）：
+
+| 主题 | 风格 |
+|---|---|
+| `classic` 经典卡片 | 浅色网格底 + 居中卡片，自动适配深色模式（默认） |
+| `aurora` 暗色极光 | 深空渐变光晕 + 玻璃拟态卡片，恒为暗色 |
+| `split` 分屏企业风 | 左侧品牌叙事区 + 右侧表单，窄屏折叠为顶栏 |
+| `mono` 极简纸感 | 无卡片、细分割线、下划线输入框，纸面排版 |
+| `mc` 像素方块 | Minecraft / Ore UI 风：像素中文字体、石板面板、草方块地平线与闪烁标语 |
+
+主题可以自带静态资源（字体、图片），放在 `templates/themes/<name>/assets/`，浏览器通过
+`/themes-assets/<name>/<file>` 访问并强缓存。`mc` 主题的像素字体为
+[Fusion Pixel](https://github.com/TakWolf/fusion-pixel-font)（SIL OFL 1.1，可自由商用），随二进制 embed。
+
+**作用范围**：登录、注册、找回、验证、设置、授权同意、登出、账户中心、错误页。管理后台不参与主题。
+
+**选择优先级**：
+
+1. URL 带 `?theme=<name>` —— 预览用，不落任何状态（后台画廊的「预览」按钮就是这个）
+2. **应用绑定** —— 该 OIDC 应用发起的登录/授权页用绑定的主题；命中时会种一个 30 分钟的
+   `ianua_theme` cookie，让登录后点「创建账号」「忘记密码」等后续页面保持同一套皮肤
+3. `ianua_theme` cookie
+4. 全局默认主题（后台「设为默认」切换）
+
+**存储**：选择存成 JSON（`UI_CONFIG_PATH`，容器内 `/data/ui.json`，挂 named volume），
+切换即时生效、重启保留；文件不可写时退化为仅内存生效（重启丢失），门户不受影响。
+`client_secret`、用户数据等仍在 Kratos/Hydra 里，这里只存"哪个应用用哪套皮肤"。
+
 ## 开发
 
 ```sh
-go build -o /tmp/ianua . && /tmp/ianua    # 本机跑（需要 Kratos/Hydra 可达）
-./build.sh                                 # 交叉编译 + 打镜像
+./scripts/dev.sh    # 开发模式:本地 ianua + 容器化 Kratos/Hydra,一键起
+./build.sh          # 交叉编译 + 打镜像
 ```
 
-模板和样式用 `embed` 打进二进制，**改 HTML 也要重新编译**，没有热重载。
+开发模式(`scripts/dev.sh`)是为改模板/主题准备的:
+
+- ianua 跑在本机 `:18099`,`IANUA_DEV=1` → **改 `templates/` 刷新即见**(逐请求重解析),改 `.go` 自动重建重启
+- Kratos/Hydra 起在独立 compose 项目(`ianua-dev`),端口发布到本机回环,数据在 `./data-dev`,与正式栈完全隔离
+- 表单直接 POST 到 `localhost:4433`,cookie 按 host 存在 localhost 上(端口不隔离 cookie),所以不需要 nginx
+- 首次使用:打开 <http://localhost:13012> 收验证邮件,注册一个邮箱在 `ADMIN_EMAILS` 里的账号即可进后台
+- 全停后端:`DATA_DIR=./data-dev docker compose -p ianua-dev -f compose.yaml -f compose.dev.yaml down`
+
+正式运行时模板 `embed` 进二进制,改 HTML 仍要重新编译;compose.dev.yaml 只在开发时叠加,别用到正式栈。
 
 | 文件 | 职责 |
 |---|---|
@@ -189,7 +232,10 @@ go build -o /tmp/ianua . && /tmp/ianua    # 本机跑（需要 Kratos/Hydra 可�
 | `kratos.go` | Kratos API 客户端、flow 拉取、claims 摊平、Set-Cookie 透传 |
 | `hydra.go` | login / consent / logout 三个 challenge 的桥接 |
 | `render.go` | `ui.nodes` → HTML（分组标题、中文字段名、passkey 脚本） |
+| `themes.go` | 登录页主题：模板集加载、解析链（预览参数 → 应用绑定 → cookie → 默认） |
+| `uiconfig.go` | 主题选择的 JSON 持久化（全局默认 + 每应用覆盖） |
 | `admin.go` | 后台全部 handler |
+| `templates/themes/<name>/theme.html` | 每套主题一个文件，只定义 `head`/`foot` 两个壳模板 |
 
 ## 实测占用
 

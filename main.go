@@ -23,16 +23,19 @@ import (
 	"flag"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
-//go:embed templates/*.html
-var tplFS embed.FS
+//go:embed all:templates
+var embedTemplates embed.FS
 
 var (
 	kratosURL = env("KRATOS_PUBLIC_URL", "http://kratos:4433")
@@ -43,7 +46,14 @@ var (
 	basePath = normalizeBase(os.Getenv("UI_BASE_PATH"))
 	listen   = env("LISTEN_ADDR", ":3000")
 
-	tmpl   *template.Template
+	// tplFS 正式运行 = embed(改模板需重编译);IANUA_DEV=1 时 = 磁盘(配合
+	// render() 的逐请求重解析,改 theme.html 刷新即见,见 scripts/dev.sh)。
+	tplFS   fs.FS
+	devMode bool
+
+	templateFuncs template.FuncMap
+	reloadMu      sync.Mutex
+
 	client = &http.Client{
 		Timeout: 15 * time.Second,
 		// 不自动跟随跳转：Kratos 的 browser 端点用 303 把 flow id 交给我们
@@ -93,25 +103,30 @@ type PageData struct {
 	RedirectTo string
 	Prefix     string // 浏览器侧的 UI 前缀，模板里拼链接用
 	At         string
+	Theme      string // 本页使用的主题（render 按它选模板集），空 = default
 
 	// ---- 管理后台字段 ----
-	Nav        string
-	CSRF       string
-	AdminEmail string
-	Issuer     string
-	Query      string
-	Msg        string
-	ErrMsg     string
-	Secret     string
-	Ident      *adminIdentity
-	Identities []adminIdentity
-	Sessions   []adminSession
-	Clients    []oidcClient
-	Client     *oidcClient
-	Msgs       []courierMsg
-	Counts     map[string]int
-	Form       url.Values
-	IsAdmin    bool
+	Nav          string
+	CSRF         string
+	AdminEmail   string
+	Issuer       string
+	Query        string
+	Msg          string
+	ErrMsg       string
+	Secret       string
+	Ident        *adminIdentity
+	Identities   []adminIdentity
+	Sessions     []adminSession
+	Clients      []oidcClient
+	Client       *oidcClient
+	Msgs         []courierMsg
+	Counts       map[string]int
+	Form         url.Values
+	IsAdmin      bool
+	Themes       []themeInfo       // 外观页画廊 / client 表单下拉的候选项
+	DefaultTheme string            // 当前全局默认主题名
+	ClientThemes map[string]string // 外观页：应用 → 已绑定主题
+	ClientTheme  string            // client 表单：当前编辑应用的绑定值（空 = 跟随默认）
 }
 
 // ScopeItem 是 consent 页展示的一行授权范围
@@ -125,7 +140,15 @@ func main() {
 	health := flag.Bool("health", false, "probe local /healthz and exit")
 	flag.Parse()
 
-	tmpl = template.Must(template.New("").Funcs(template.FuncMap{
+	devMode = os.Getenv("IANUA_DEV") != ""
+	if devMode {
+		tplFS = os.DirFS(".")
+		log.Printf("开发模式:模板从磁盘实时加载,改 templates/ 刷新即见(无需重启)")
+	} else {
+		tplFS = embedTemplates
+	}
+
+	templateFuncs = template.FuncMap{
 		"initial": func(v any) string {
 			s, _ := v.(string)
 			if s == "" {
@@ -146,7 +169,14 @@ func main() {
 		"mailSubject": mailSubject,
 		"addrStatus":  addrStatus,
 		"mailStatus":  mailStatus,
-	}).ParseFS(tplFS, "templates/*.html"))
+		"themeLabel":  themeLabel,
+		// randomOf 供主题做彩蛋文案(如 mc 主题每次渲染随机换一条闪语)
+		"randomOf": func(items ...string) string { return items[rand.Intn(len(items))] },
+	}
+	if err := loadThemeSets(templateFuncs); err != nil {
+		log.Fatalf("加载主题模板: %v", err)
+	}
+	loadUIConfig()
 
 	if *health {
 		os.Exit(probe())
@@ -176,13 +206,17 @@ func main() {
 	mux.HandleFunc("POST /admin/identities/{id}/delete", adminAction(adminIdentityDelete))
 	mux.HandleFunc("POST /admin/identities/{id}/sessions/revoke-all", adminAction(adminSessionsRevokeAll))
 	mux.HandleFunc("POST /admin/sessions/{id}/revoke", adminAction(adminSessionRevoke))
+	mux.HandleFunc("GET /admin/appearance", requireAdmin(adminAppearance))
+	mux.HandleFunc("POST /admin/appearance", adminAction(adminAppearanceSetDefault))
 	mux.HandleFunc("GET /admin/clients", requireAdmin(adminClients))
 	mux.HandleFunc("GET /admin/clients/new", requireAdmin(adminClientNew))
 	mux.HandleFunc("POST /admin/clients", adminAction(adminClientCreate))
 	mux.HandleFunc("GET /admin/clients/{id}", requireAdmin(adminClientEdit))
 	mux.HandleFunc("POST /admin/clients/{id}", adminAction(adminClientUpdate))
+	mux.HandleFunc("POST /admin/clients/{id}/theme", adminAction(adminClientTheme))
 	mux.HandleFunc("POST /admin/clients/{id}/delete", adminAction(adminClientDelete))
 	mux.HandleFunc("GET /admin/mail", requireAdmin(adminMail))
+	mux.HandleFunc("GET /themes-assets/{theme}/{file}", handleThemeAsset)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		fmt.Fprintln(w, "ok")
@@ -229,8 +263,21 @@ func render(w http.ResponseWriter, name string, data *PageData) {
 		data.At = time.Now().Format("2006-01-02 15:04")
 	}
 	data.Prefix = basePath
+	if devMode {
+		// 开发模式逐请求重解析:改模板保存刷新即见;解析失败沿用上一版可渲染的模板
+		reloadMu.Lock()
+		if err := loadThemeSets(templateFuncs); err != nil {
+			log.Printf("dev 模板热加载失败,沿用旧模板: %v", err)
+		}
+		reloadMu.Unlock()
+	}
+	// 未知主题回退 default，页面永远可渲染
+	set, ok := themeSets[data.Theme]
+	if !ok {
+		set = themeSets["default"]
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
+	if err := set.ExecuteTemplate(w, name, data); err != nil {
 		log.Printf("render %s: %v", name, err)
 	}
 }
@@ -246,6 +293,7 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	s := whoami(cookieOf(r))
 	d := &PageData{Title: "身份中心", Kind: "welcome", Session: s}
+	d.Theme = pickTheme(w, r, "")
 	if s != nil && s.Identity != nil {
 		d.Identity = s.Identity.Traits
 		d.Members = []string{s.Identity.ID}
@@ -272,10 +320,12 @@ func handleFlowPage(w http.ResponseWriter, r *http.Request, kind string) {
 			http.Redirect(w, r, uiURL("/login"), http.StatusSeeOther)
 			return
 		}
-		render(w, "error.html", &PageData{Title: "流程出错", Kind: "error", Error: err.Error()})
+		render(w, "error.html", &PageData{Title: "流程出错", Kind: "error", Error: err.Error(), Theme: pickTheme(w, r, "")})
 		return
 	}
-	render(w, "flow.html", flowPageData(flow, kind, ""))
+	d := flowPageData(flow, kind, "")
+	d.Theme = pickTheme(w, r, "")
+	render(w, "flow.html", d)
 }
 
 // flowPageData 把 Kratos flow 转成模板数据。
@@ -325,7 +375,7 @@ func handleErrorPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	render(w, "error.html", &PageData{Title: "出错了", Kind: "error", Error: msg, Subject: id})
+	render(w, "error.html", &PageData{Title: "出错了", Kind: "error", Error: msg, Subject: id, Theme: pickTheme(w, r, "")})
 }
 
 // redirectSafe 只允许 http/https 绝对地址，防开放重定向

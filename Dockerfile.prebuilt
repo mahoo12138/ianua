@@ -7,6 +7,8 @@
 FROM scratch
 
 COPY ianua /ianua
+# /data 供主题选择等本地状态挂卷；build.sh 会先备好属主标记目录
+COPY --chown=10001:10001 .dockdata /data
 
 USER 10001:10001
 

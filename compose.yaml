@@ -160,9 +160,15 @@ services:
       UI_BASE_PATH: "${UI_BASE_PATH:-/}"
       # 能进管理后台的 Kratos 账号邮箱，逗号分隔，留空则关闭后台入口
       ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
+      # 登录页主题选择（全局默认 + 每应用覆盖）的落盘位置
+      UI_CONFIG_PATH: "/data/ui.json"
       # 内存护栏：常态 3~10MB，异常场景也不会把宿主机吃穿
       GOMEMLIMIT: "64MiB"
       GOGC: "60"
+    volumes:
+      # 主题选择持久化。named volume 首次挂载继承镜像内 /data 的属主（非 root），
+      # 避开 bind mount 需要宿主机 chown 10001 的麻烦
+      - ianua-data:/data
     healthcheck:
       # scratch 镜像里没有 wget/curl，用二进制自带的探针模式
       test: ["CMD", "/ianua", "-health"]
@@ -198,3 +204,6 @@ services:
 networks:
   default:
     name: ianua
+
+volumes:
+  ianua-data:

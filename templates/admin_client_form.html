@@ -50,6 +50,14 @@
               <label class="check"><input type="checkbox" name="public" value="1" {{if eq .Client.TokenEndpointAuthMethod "none"}}checked{{end}}> 公共客户端（无 secret，走 PKCE）</label>
               <label class="check"><input type="checkbox" name="skip_consent" value="1" {{if .Client.SkipConsent}}checked{{end}}> 跳过授权同意页（仅限完全信任的自建服务）</label>
             </div>
+            <div class="field">
+              <label class="label" for="theme">登录页主题</label>
+              <select class="input" id="theme" name="theme">
+                <option value="">跟随全局默认</option>
+                {{range .Themes}}<option value="{{.Name}}" {{if eq .Name $.ClientTheme}}selected{{end}}>{{.Label}}</option>{{end}}
+              </select>
+              <p class="hint">该应用发起的登录与授权页将使用这套主题；留空则跟随「外观」里的全局默认。</p>
+            </div>
             <div class="row">
               <button class="b primary" type="submit">{{if .Client.ClientID}}保存修改{{else}}创建应用{{end}}</button>
               <a class="b" href="{{.Prefix}}/admin/clients">返回列表</a>

@@ -27,3 +27,9 @@ data/
 /dist/
 /logs/
 *.log
+
+# 开发模式本地数据(scripts/dev.sh)
+data-dev/
+
+# ZCode 会话产物
+.zcode/

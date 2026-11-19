@@ -1,0 +1,178 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex, nofollow">
+<title>{{.Title}} · mahoo id</title>
+<style>
+:root{
+  --bg:#f6f8fb; --bg2:#eff3f8; --card:#ffffff; --card-2:#fafbfd; --line:#e3e8f0;
+  --fg:#101722; --fg2:#46536b; --muted:#6b7688;
+  --brand:#2f62ab; --brand-hi:#28538f; --brand-soft:#e9f1fc; --ring:rgba(47,98,171,.2);
+  --btn-bg:#2f62ab; --btn-fg:#ffffff; --btn-hi:#28538f;
+  --err:#b3261e; --err-bg:#fdeceb; --ok:#17694a;
+  --shadow:0 1px 2px rgba(16,24,40,.05), 0 18px 40px -20px rgba(16,24,40,.22);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; color:var(--fg); background:var(--bg);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased;
+}
+/* 分屏：左侧品牌叙事区，右侧表单区；窄屏时左栏折叠成顶栏 */
+.shell{display:grid; grid-template-columns:minmax(320px,44%) 1fr; min-height:100dvh}
+.hero{
+  position:relative; overflow:hidden;
+  background:linear-gradient(160deg, #234e8f 0%, #173d75 55%, #122a52 100%);
+  color:#eaf1fc;
+  display:flex; flex-direction:column; justify-content:space-between;
+  padding:34px 38px;
+}
+.hero::before{
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:
+    radial-gradient(420px 300px at 82% 0%, rgba(255,255,255,.13), transparent 62%),
+    radial-gradient(560px 420px at 0% 100%, rgba(0,0,0,.3), transparent 62%);
+}
+.hero > *{position:relative}
+.brand{display:flex; align-items:center; gap:9px; color:#cfe0fa; margin-bottom:0}
+.hero .wordmark{font-size:13.5px; font-weight:650; letter-spacing:.14em; text-transform:uppercase; color:#9db8e8}
+.hero .wordmark b{color:#ffffff; font-weight:750}
+.hero-main{margin:26px 0}
+.hero-main h2{margin:0 0 12px; font-size:30px; line-height:1.32; font-weight:680; letter-spacing:-.01em; color:#fff}
+.hero-main p{margin:0; color:#b9cbec; font-size:14.5px; line-height:1.75}
+.feats{list-style:none; padding:0; margin:24px 0 0; display:grid; gap:13px}
+.feats li{display:flex; gap:11px; align-items:flex-start; font-size:13.5px; color:#c9d8f2; line-height:1.55}
+.feats svg{flex:0 0 18px; margin-top:1px; color:#9ec3ff}
+.hero-foot{font-size:12px; color:#8aa6d6}
+.pane{display:flex; align-items:center; justify-content:center; padding:28px 16px}
+/* min-width:0 必须加：flex 子项默认 min-width:auto，会被长文本撑出视口 */
+.wrap{position:relative; width:100%; max-width:430px; min-width:0}
+.card{
+  background:var(--card); border:1px solid var(--line); border-radius:16px;
+  padding:28px 28px 22px; box-shadow:var(--shadow);
+  max-width:100%; overflow-wrap:break-word;
+}
+.wordmark{font-size:13.5px; font-weight:650; letter-spacing:.14em; text-transform:uppercase; color:var(--fg2)}
+.wordmark b{color:var(--brand); font-weight:750}
+h1.title{font-size:23px; line-height:1.25; margin:0 0 6px; letter-spacing:-.01em; font-weight:680}
+h1.title.solo{margin-bottom:20px;}
+p.sub{margin:0 0 22px; font-size:13.5px; color:var(--muted); word-break:break-word}
+.field{margin-bottom:14px}
+h2.grp{
+  font-size:11.5px; font-weight:680; letter-spacing:.1em; text-transform:uppercase;
+  color:var(--muted); margin:20px 0 10px; padding-top:16px; border-top:1px solid var(--line);
+}
+h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
+.grp-note{font-size:12.5px; color:var(--muted); margin:-4px 0 12px; line-height:1.6}
+.label{display:block; font-size:13px; font-weight:550; color:var(--fg2); margin-bottom:6px}
+.input{
+  width:100%; height:44px; padding:0 13px; font-size:15px; font-family:inherit;
+  color:var(--fg); background:var(--card-2); border:1px solid var(--line); border-radius:10px;
+  transition:border-color .15s ease, box-shadow .15s ease;
+}
+.input:focus{outline:none; border-color:var(--brand); box-shadow:0 0 0 3px var(--ring)}
+.input::placeholder{color:var(--muted)}
+.check{display:flex; align-items:center; gap:9px; font-size:14px; color:var(--fg2); margin:2px 0 16px; cursor:pointer}
+.check input{width:16px; height:16px; accent-color:var(--brand); margin:0}
+.btn{
+  width:100%; height:44px; border:0; border-radius:10px; cursor:pointer;
+  font-family:inherit; font-size:15px; font-weight:620;
+  background:var(--btn-bg); color:var(--btn-fg);
+  transition:background .15s ease, transform .06s ease;
+}
+.btn:hover{background:var(--btn-hi)}
+.btn:active{transform:translateY(1px)}
+.btn.ghost{background:transparent; border:1px solid var(--line); color:var(--fg2); font-weight:560}
+.btn.ghost:hover{background:var(--bg2)}
+.btn.keybtn{display:inline-flex; align-items:center; justify-content:center; gap:9px}
+.btn.keybtn svg{width:16px; height:16px; flex:none; opacity:.9}
+.or{display:flex; align-items:center; gap:12px; margin:16px 0 14px; color:var(--muted); font-size:12px; letter-spacing:.04em}
+.or::before, .or::after{content:""; height:1px; background:var(--line); flex:1}
+.row{display:flex; gap:10px}
+.note{font-size:12.5px; margin:6px 0 0; color:var(--muted)}
+.note.err{color:var(--err)}
+.hint{font-size:13.5px; color:var(--fg2); margin:0 0 14px; line-height:1.65}
+.block{
+  padding:11px 13px; border-radius:10px; font-size:13.5px; margin-bottom:16px;
+  background:var(--err-bg); color:var(--err); border-left:3px solid var(--err);
+}
+.links{display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:20px; padding-top:16px; border-top:1px solid var(--line)}
+.links a{font-size:13.5px; color:var(--brand); text-decoration:none}
+.links a:hover{text-decoration:underline}
+.scopes{list-style:none; padding:0; margin:0 0 20px; display:grid; gap:9px}
+.scopes li{display:flex; gap:10px; padding:11px 13px; border:1px solid var(--line); border-radius:10px; background:var(--card-2)}
+.scopes svg{flex:0 0 18px; margin-top:1px; color:var(--brand)}
+.scopes .t{font-size:14px; font-weight:600; color:var(--fg)}
+.scopes .d{font-size:12.5px; color:var(--muted); margin-top:1px}
+.qr{text-align:center; margin-bottom:16px}
+.qr img{width:172px; height:172px; padding:8px; background:#fff; border-radius:10px; display:block; margin:0 auto}
+.ident{display:flex; align-items:center; gap:12px; padding:13px; border:1px solid var(--line); border-radius:12px; background:var(--card-2); margin-bottom:18px}
+.avatar{
+  width:38px; height:38px; flex:0 0 38px; border-radius:50%; display:grid; place-items:center;
+  background:var(--brand-soft); color:var(--brand); font-weight:700; font-size:15px; text-transform:uppercase;
+}
+.ident .n{font-size:14.5px; font-weight:600}
+.ident .e{font-size:12.5px; color:var(--muted); word-break:break-all}
+.foot{margin-top:22px; font-size:12px; color:var(--muted); text-align:center; line-height:1.7; overflow-wrap:anywhere}
+.foot code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; color:var(--fg2)}
+@media (max-width:820px){
+  .shell{grid-template-columns:1fr}
+  .hero{flex-direction:row; align-items:center; justify-content:flex-start; padding:15px 20px}
+  .hero-main, .hero-foot{display:none}
+  .pane{padding:26px 16px}
+}
+@media (max-width:420px){
+  .card{padding:22px 18px 18px; border-radius:14px}
+  h1.title{font-size:21px}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="hero">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+        <circle cx="16" cy="16" r="4.1" fill="currentColor"/>
+        <ellipse cx="16" cy="16" rx="13" ry="5.6" fill="none" stroke="currentColor" stroke-width="1.3" opacity=".5" transform="rotate(-26 16 16)"/>
+        <circle cx="27.4" cy="8.8" r="1.9" fill="currentColor" opacity=".85"/>
+      </svg>
+      <span class="wordmark">mahoo <b>id</b></span>
+    </div>
+    <div class="hero-main">
+      <h2>一个账号，<br>通达所有服务</h2>
+      <p>mahoo12138.cn 的统一身份入口，登录一次即可访问你的全部自托管应用。</p>
+      <ul class="feats">
+        <li>
+          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="8.5" width="12" height="8.5" rx="2"/><path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5"/></svg>
+          通行密钥、密码、邮箱验证码多种登录方式
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 3.2 4.4 3.2 7S12.2 15 10 17M10 3C7.8 5 6.8 7.4 6.8 10S7.8 15 10 17"/></svg>
+          单点登录，已授权的应用一键直达
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2.5 3.5 5.5v4c0 4 2.8 6.9 6.5 8 3.7-1.1 6.5-4 6.5-8v-4z"/></svg>
+          邮箱验证码找回，不惧遗忘密码
+        </li>
+      </ul>
+    </div>
+    <div class="hero-foot">© mahoo12138.cn · 统一身份认证</div>
+  </aside>
+  <main class="pane">
+    <div class="wrap">
+      <div class="card">
+{{end}}
+
+{{define "foot"}}
+    <p class="foot">mahoo12138.cn 统一身份认证</p>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>
+{{end}}
