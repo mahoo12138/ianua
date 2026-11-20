@@ -15,6 +15,8 @@ package main
 // 任何无效值一律回退 default，页面永远可渲染。
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -45,8 +47,9 @@ var themeCatalog = map[string]themeInfo{
 }
 
 var (
-	themeSets  map[string]*template.Template // 主题名 → 模板集
-	themeNames []string                      // 可用主题名（按目录扫描结果排序）
+	themeSets      map[string]*template.Template // 主题名 → 模板集
+	themeNames     []string                      // 可用主题名（按目录扫描结果排序）
+	assetVersions  = map[string]map[string]string{} // 主题 → 资源文件 → 内容短哈希（缓存穿透用）
 )
 
 // portalPagePatterns 是每套模板集都要包含的共享页：
@@ -78,6 +81,7 @@ func loadThemeSets(funcs template.FuncMap) error {
 		}
 		sets[name] = t
 		names = append(names, name)
+		loadAssetVersions(name)
 	}
 	if _, ok := sets["default"]; !ok {
 		return fmt.Errorf("templates/themes 下缺少 default 主题")
@@ -89,6 +93,42 @@ func loadThemeSets(funcs template.FuncMap) error {
 }
 
 func validTheme(name string) bool { return name != "" && themeSets[name] != nil }
+
+// loadAssetVersions 计算主题 assets/ 下每个文件的内容短哈希。
+// 资源路由按 immutable 强缓存，URL 必须带内容指纹：文件一变 URL 随之变化，
+// 浏览器立刻重新拉取 —— 否则改了贴图用户永远看到旧缓存（踩过的坑）。
+// 开发模式每次渲染都会重算，改素材刷新即见。
+func loadAssetVersions(theme string) {
+	root := "templates/themes/" + theme + "/assets"
+	if _, err := fs.Stat(tplFS, root); err != nil {
+		return // 该主题没有 assets 目录
+	}
+	m := map[string]string{}
+	err := fs.WalkDir(tplFS, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(tplFS, p)
+		if err != nil {
+			return nil
+		}
+		sum := sha1.Sum(b)
+		m[d.Name()] = hex.EncodeToString(sum[:4])
+		return nil
+	})
+	if err != nil {
+		return
+	}
+	assetVersions[theme] = m
+}
+
+// assetURL 拼主题资源地址,自动带内容哈希参数
+func assetURL(prefix, theme, file string) string {
+	if v := assetVersions[theme][file]; v != "" {
+		return fmt.Sprintf("%s/themes-assets/%s/%s?v=%s", prefix, theme, file, v)
+	}
+	return fmt.Sprintf("%s/themes-assets/%s/%s", prefix, theme, file)
+}
 
 // 主题静态资源文件名白名单：单段路径、小写、无斜杠（杜绝目录穿越）
 var themeAssetRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)

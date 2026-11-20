@@ -172,6 +172,8 @@ func main() {
 		"themeLabel":  themeLabel,
 		// randomOf 供主题做彩蛋文案(如 mc 主题每次渲染随机换一条闪语)
 		"randomOf": func(items ...string) string { return items[rand.Intn(len(items))] },
+		// assetURL 拼主题资源地址并自动带内容哈希(?v=),文件一变浏览器立刻重新拉取
+		"assetURL": assetURL,
 	}
 	if err := loadThemeSets(templateFuncs); err != nil {
 		log.Fatalf("加载主题模板: %v", err)
