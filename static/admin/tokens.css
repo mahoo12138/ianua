@@ -1,0 +1,267 @@
+/* ==========================================================================
+   ianua 管理后台 · 设计令牌（Design Tokens）
+   --------------------------------------------------------------------------
+   本文件是后台样式的唯一事实来源：色彩、字体、间距、圆角、阴影、层级、
+   组件状态、布局尺寸全部在这里定义。业务页面只引用变量，不写死数值。
+
+   两套色板通过 prefers-color-scheme 切换，与 MDUI 的 setTheme('auto') 一致。
+   MDUI 令牌映射集中在文件末尾：MDUI 用的是 `r,g,b` 三元组（供 rgb() 使用），
+   所以那一段单独写数值，并在注释里标明对应的项目令牌。
+   ========================================================================== */
+
+:root {
+  /* ---- 1. 色彩：中性灰底 + 单一品牌蓝 + 语义色 ---- */
+  --color-page: #f6f8fb;          /* 页面底色 */
+  --color-surface: #ffffff;       /* 面板、输入框 */
+  --color-surface-2: #f2f5fa;     /* 次级表面：表头、代码块、hover */
+  --color-surface-3: #e9eef6;     /* 更深一层的填充：选中行、禁用底 */
+  --color-border: #e2e7f0;
+  --color-border-strong: #cdd5e2; /* 输入框默认描边，比面板描边重一档 */
+
+  --color-fg: #131a22;
+  --color-fg-2: #45525f;
+  --color-muted: #67707e;
+
+  --color-brand: #3869ad;
+  --color-brand-hover: #2d5691;
+  --color-brand-soft: #e8f0fb;    /* 品牌色的浅底：选中导航、focus 环内层 */
+  --color-on-brand: #ffffff;
+
+  --color-success: #17694a;
+  --color-success-bg: #e8f7ef;
+  --color-danger: #b3261e;
+  --color-danger-bg: #fdeceb;
+  --color-warning: #8a5a00;
+  --color-warning-bg: #fff4e0;
+  --color-info-bg: #e8f0fb;
+
+  /* focus 环：所有可交互元素统一，保证键盘可达时看得见 */
+  --focus-ring: 0 0 0 3px rgba(56, 105, 173, .22);
+
+  /* ---- 2. 字体与排版 ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, "Cascadia Code", Consolas, monospace;
+
+  --text-xs: 12px;    /* 辅助说明、时间戳 */
+  --text-sm: 13px;    /* 表格、标签、次要按钮 */
+  --text-md: 14px;    /* 正文、表单 */
+  --text-lg: 16px;    /* 面板标题 */
+  --text-xl: 20px;    /* 页面副标题 */
+  --text-2xl: 24px;   /* 页面标题 */
+  --text-num: 28px;   /* 统计数字 */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --leading-tight: 1.3;
+  --leading-normal: 1.55;
+  --leading-loose: 1.75;  /* 说明性文字、长段落 */
+
+  /* ---- 3. 间距：4px 基准，一律取倍数 ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* ---- 4. 圆角：按元素层级，而不是全站一个值 ---- */
+  --radius-sm: 6px;    /* 标签、代码块 */
+  --radius-md: 10px;   /* 按钮、输入框 */
+  --radius-lg: 14px;   /* 面板 */
+  --radius-xl: 20px;   /* 弹窗 */
+  --radius-full: 999px;
+
+  /* ---- 5. 阴影：只给"浮起来"的东西用，面板默认无阴影 ---- */
+  --shadow-1: 0 1px 2px rgba(16, 24, 40, .05);
+  --shadow-2: 0 4px 16px -4px rgba(16, 24, 40, .12);
+  --shadow-3: 0 20px 44px -20px rgba(16, 24, 40, .28);
+
+  /* ---- 6. 层级 ---- */
+  --z-sticky: 10;
+  --z-nav: 20;
+  --z-dropdown: 100;
+  --z-dialog: 1000;
+  --z-toast: 1100;
+
+  /* ---- 7. 组件状态 ---- */
+  --state-hover-bg: var(--color-surface-2);
+  --state-active-bg: var(--color-brand-soft);
+  --state-disabled-opacity: .5;
+  --transition-fast: 120ms ease;
+  --transition-base: 180ms ease;
+
+  /* ---- 8. 布局 ---- */
+  --nav-width: 232px;
+  --content-max: 1200px;
+  --content-pad: 32px;
+  --panel-pad: 20px;
+  --row-height: 48px;
+  --control-height: 40px;   /* 按钮、输入框统一高度 */
+  --control-height-sm: 32px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-page: #0a0e14;
+    --color-surface: #141a23;
+    --color-surface-2: #101620;
+    --color-surface-3: #1a2230;
+    --color-border: #242e3c;
+    --color-border-strong: #334052;
+
+    --color-fg: #eef3fa;
+    --color-fg-2: #b4bfcf;
+    --color-muted: #8d99a9;
+
+    --color-brand: #84aee8;
+    --color-brand-hover: #a2c4f2;
+    --color-brand-soft: #16233a;
+    --color-on-brand: #0b1017;
+
+    --color-success: #5fd6a4;
+    --color-success-bg: #10231b;
+    --color-danger: #ff9a90;
+    --color-danger-bg: #2a1614;
+    --color-warning: #f0c674;
+    --color-warning-bg: #241a06;
+    --color-info-bg: #16233a;
+
+    --focus-ring: 0 0 0 3px rgba(132, 174, 232, .26);
+
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+    --shadow-2: 0 4px 16px -4px rgba(0, 0, 0, .5);
+    --shadow-3: 0 24px 48px -20px rgba(0, 0, 0, .7);
+
+    --state-hover-bg: var(--color-surface-3);
+  }
+}
+
+/* ==========================================================================
+   MDUI 令牌映射
+   MDUI 的色板变量是 `r,g,b` 三元组，组件内部用 rgb(var(--xxx)) 消费。
+   这里按 light/dark 后缀分别覆盖，与上面的项目令牌一一对应。
+   不调用 setColorScheme()：动态派生会把 surface 染成蓝色调，
+   与本设计的"中性灰底"冲突，而且内联样式会盖住这里的定义。
+   ========================================================================== */
+
+:root {
+  /* 品牌主色 = --color-brand */
+  --mdui-color-primary-light: 56, 105, 173;
+  --mdui-color-on-primary-light: 255, 255, 255;
+  --mdui-color-primary-container-light: 232, 240, 251;
+  --mdui-color-on-primary-container-light: 45, 86, 145;
+  --mdui-color-inverse-primary-light: 132, 174, 232;
+
+  /* 次级色走灰蓝，避免出现 MDUI 默认的紫色调 */
+  --mdui-color-secondary-light: 69, 82, 95;
+  --mdui-color-on-secondary-light: 255, 255, 255;
+  --mdui-color-secondary-container-light: 232, 240, 251;
+  --mdui-color-on-secondary-container-light: 45, 86, 145;
+  --mdui-color-tertiary-light: 69, 82, 95;
+  --mdui-color-on-tertiary-light: 255, 255, 255;
+  --mdui-color-tertiary-container-light: 233, 238, 246;
+  --mdui-color-on-tertiary-container-light: 69, 82, 95;
+
+  /* 表面 = 中性灰 */
+  --mdui-color-surface-light: 246, 248, 251;
+  --mdui-color-surface-dim-light: 233, 238, 246;
+  --mdui-color-surface-bright-light: 255, 255, 255;
+  --mdui-color-surface-container-lowest-light: 255, 255, 255;
+  --mdui-color-surface-container-low-light: 246, 248, 251;
+  --mdui-color-surface-container-light: 242, 245, 250;
+  --mdui-color-surface-container-high-light: 233, 238, 246;
+  --mdui-color-surface-container-highest-light: 226, 231, 240;
+  --mdui-color-surface-variant-light: 242, 245, 250;
+  --mdui-color-on-surface-light: 19, 26, 34;
+  --mdui-color-on-surface-variant-light: 69, 82, 95;
+  --mdui-color-background-light: 246, 248, 251;
+  --mdui-color-on-background-light: 19, 26, 34;
+
+  /* 语义色 */
+  --mdui-color-error-light: 179, 38, 30;
+  --mdui-color-on-error-light: 255, 255, 255;
+  --mdui-color-error-container-light: 253, 236, 235;
+  --mdui-color-on-error-container-light: 179, 38, 30;
+
+  --mdui-color-outline-light: 148, 160, 178;
+  --mdui-color-outline-variant-light: 226, 231, 240;
+  --mdui-color-shadow-light: 16, 24, 40;
+  --mdui-color-scrim-light: 16, 24, 40;
+  --mdui-color-surface-tint-color-light: 56, 105, 173;
+  --mdui-color-inverse-surface-light: 19, 26, 34;
+  --mdui-color-inverse-on-surface-light: 238, 243, 250;
+
+  /* 暗色 */
+  --mdui-color-primary-dark: 132, 174, 232;
+  --mdui-color-on-primary-dark: 11, 16, 23;
+  --mdui-color-primary-container-dark: 22, 35, 58;
+  --mdui-color-on-primary-container-dark: 132, 174, 232;
+  --mdui-color-inverse-primary-dark: 56, 105, 173;
+
+  --mdui-color-secondary-dark: 180, 191, 207;
+  --mdui-color-on-secondary-dark: 11, 16, 23;
+  --mdui-color-secondary-container-dark: 22, 35, 58;
+  --mdui-color-on-secondary-container-dark: 162, 196, 242;
+  --mdui-color-tertiary-dark: 180, 191, 207;
+  --mdui-color-on-tertiary-dark: 11, 16, 23;
+  --mdui-color-tertiary-container-dark: 26, 34, 48;
+  --mdui-color-on-tertiary-container-dark: 180, 191, 207;
+
+  --mdui-color-surface-dark: 10, 14, 20;
+  --mdui-color-surface-dim-dark: 10, 14, 20;
+  --mdui-color-surface-bright-dark: 26, 34, 48;
+  --mdui-color-surface-container-lowest-dark: 10, 14, 20;
+  --mdui-color-surface-container-low-dark: 16, 22, 32;
+  --mdui-color-surface-container-dark: 20, 26, 35;
+  --mdui-color-surface-container-high-dark: 26, 34, 48;
+  --mdui-color-surface-container-highest-dark: 36, 46, 60;
+  --mdui-color-surface-variant-dark: 26, 34, 48;
+  --mdui-color-on-surface-dark: 238, 243, 250;
+  --mdui-color-on-surface-variant-dark: 180, 191, 207;
+  --mdui-color-background-dark: 10, 14, 20;
+  --mdui-color-on-background-dark: 238, 243, 250;
+
+  --mdui-color-error-dark: 255, 154, 144;
+  --mdui-color-on-error-dark: 42, 22, 20;
+  --mdui-color-error-container-dark: 42, 22, 20;
+  --mdui-color-on-error-container-dark: 255, 154, 144;
+
+  --mdui-color-outline-dark: 91, 107, 128;
+  --mdui-color-outline-variant-dark: 36, 46, 60;
+  --mdui-color-shadow-dark: 0, 0, 0;
+  --mdui-color-scrim-dark: 0, 0, 0;
+  --mdui-color-surface-tint-color-dark: 132, 174, 232;
+  --mdui-color-inverse-surface-dark: 238, 243, 250;
+  --mdui-color-inverse-on-surface-dark: 19, 26, 34;
+
+  /* 圆角：Material 默认偏大，收到本项目的三档 */
+  --mdui-shape-corner-small: var(--radius-sm);
+  --mdui-shape-corner-medium: var(--radius-md);
+  --mdui-shape-corner-large: var(--radius-lg);
+  --mdui-shape-corner-extra-large: var(--radius-xl);
+
+  /* 阴影：降到本项目的层级 */
+  --mdui-elevation-level1: var(--shadow-1);
+  --mdui-elevation-level2: var(--shadow-2);
+  --mdui-elevation-level3: var(--shadow-3);
+
+  /* 字体：跟项目一致，不用 MDUI 自带的 Roboto */
+  --mdui-typescale-body-large-font: var(--font-sans);
+  --mdui-typescale-body-medium-font: var(--font-sans);
+  --mdui-typescale-body-small-font: var(--font-sans);
+  --mdui-typescale-title-large-font: var(--font-sans);
+  --mdui-typescale-title-medium-font: var(--font-sans);
+  --mdui-typescale-title-small-font: var(--font-sans);
+  --mdui-typescale-label-large-font: var(--font-sans);
+  --mdui-typescale-label-large-size: 13px;
+  --mdui-typescale-label-large-weight: 500;
+  --mdui-typescale-body-large-size: 14px;
+  --mdui-typescale-body-medium-size: 13px;
+  --mdui-typescale-label-medium-font: var(--font-sans);
+}

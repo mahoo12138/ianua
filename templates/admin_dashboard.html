@@ -1,5 +1,5 @@
 {{define "admin_dashboard.html"}}{{template "admin_head" .}}
-    <section class="panel" style="margin-bottom:20px">
+    <section class="panel">
       <div class="panel-h">
         <h2>站点所有者</h2>
         {{if .IsOwner}}<span class="tag">这是你</span>{{end}}
@@ -42,10 +42,10 @@
       </div>
     </div>
 
-    <section class="panel" style="margin-bottom:20px">
+    <section class="panel">
       <div class="panel-h">
         <h2>最近用户</h2>
-        <a class="b sm" href="{{.Prefix}}/admin/identities">全部用户</a>
+        <mdui-button variant="text" href="{{.Prefix}}/admin/identities">全部用户</mdui-button>
       </div>
       {{if .Identities}}
       <div class="scroll">
@@ -73,7 +73,7 @@
     <section class="panel">
       <div class="panel-h">
         <h2>最近邮件</h2>
-        <a class="b sm" href="{{.Prefix}}/admin/mail">全部</a>
+        <mdui-button variant="text" href="{{.Prefix}}/admin/mail">全部</mdui-button>
       </div>
       {{if .Msgs}}
       <div class="scroll">

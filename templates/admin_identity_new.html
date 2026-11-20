@@ -1,37 +1,36 @@
 {{define "admin_identity_new.html"}}{{template "admin_head" .}}
-    <section class="panel" style="max-width:620px">
+    <section class="panel" style="max-width:640px">
       <div class="panel-h"><h2>账号信息</h2></div>
       <div class="panel-b">
         <form method="post" action="{{.Prefix}}/admin/identities">
           {{template "csrf" .}}
           <div class="field">
-            <label class="label" for="email">邮箱</label>
-            <input class="input" id="email" name="email" type="email" required autofocus placeholder="name@mahoo12138.cn">
-            <p class="hint">作为登录标识，也是找回密码的收件地址。</p>
+            <mdui-text-field variant="outlined" name="email" type="email" required autofocus
+              label="邮箱" placeholder="name@mahoo12138.cn"
+              helper="作为登录标识，也是找回密码的收件地址。"></mdui-text-field>
           </div>
-          <div class="grid2" style="gap:12px">
+          <div class="grid2">
             <div class="field">
-              <label class="label" for="first">名</label>
-              <input class="input" id="first" name="first" placeholder="可选">
+              <mdui-text-field variant="outlined" name="first" label="名" placeholder="可选"></mdui-text-field>
             </div>
             <div class="field">
-              <label class="label" for="last">姓</label>
-              <input class="input" id="last" name="last" placeholder="可选">
+              <mdui-text-field variant="outlined" name="last" label="姓" placeholder="可选"></mdui-text-field>
             </div>
           </div>
           <div class="field">
-            <label class="label" for="picture">头像链接</label>
-            <input class="input" id="picture" name="picture" placeholder="https://…（可选）">
-            <p class="hint">会作为 OIDC 的 <code>picture</code> claim 传给第三方应用（memos、Grafana 等）。留空则对方用默认头像。</p>
+            <mdui-text-field variant="outlined" name="picture" type="url"
+              label="头像链接" placeholder="https://…（可选）"
+              helper="会作为 OIDC 的 picture claim 传给第三方应用（memos、Grafana 等）。留空则对方用默认头像。"></mdui-text-field>
           </div>
           <div class="field">
-            <label class="label" for="password">初始密码</label>
-            <input class="input" id="password" name="password" type="password" minlength="8" autocomplete="new-password" placeholder="留空则不设密码">
-            <p class="hint">留空的话用户只能走「忘记密码」设密码。设了密码请通过安全渠道告知对方。</p>
+            <mdui-text-field variant="outlined" name="password" type="password" toggle-password
+              minlength="8" autocomplete="new-password"
+              label="初始密码" placeholder="留空则不设密码"
+              helper="留空的话用户只能走「忘记密码」设密码。设了密码请通过安全渠道告知对方。"></mdui-text-field>
           </div>
           <div class="row">
-            <button class="b primary" type="submit">创建用户</button>
-            <a class="b" href="{{.Prefix}}/admin/identities">取消</a>
+            <mdui-button variant="filled" type="submit">创建用户</mdui-button>
+            <mdui-button variant="text" href="{{.Prefix}}/admin/identities">取消</mdui-button>
           </div>
         </form>
       </div>

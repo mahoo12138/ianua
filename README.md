@@ -196,6 +196,30 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 **写操作防护**：POST-only + 双提交 CSRF + `Origin` 校验；响应带
 `Cache-Control: no-store`、`X-Frame-Options: DENY`。
 
+### 前端：设计令牌 + MDUI
+
+后台的样式全部来自 `static/admin/`，模板里不写颜色和间距数值：
+
+```
+static/admin/
+├── tokens.css     设计令牌：色彩 / 字体 / 间距 / 圆角 / 阴影 / 层级 / 状态 + MDUI 映射
+├── admin.css      布局与项目组件：面板、表格、标签、提示条、键值、空状态
+├── admin.js       ES module 入口：setTheme / 复制 / 二次确认
+└── mdui/          MDUI 2.1.5 的 ESM 构建与 CSS（自包含，不走 CDN）
+```
+
+- 组件库按 MDUI 文档的 **ES module** 方式引入：`mdui.js` 里
+  `import { setTheme, snackbar, confirm } from './mdui/mdui.esm.js'`。
+- 资源由二进制 embed，经 `/admin-assets/` 提供（内容哈希 ETag + 协商缓存），
+  不依赖 unpkg —— 管理面不该因为外网不可达而变成一排点不动的按钮。
+- 按钮、输入框、下拉、复选框、导航、对话框都用 MDUI；表格、面板这类
+  MDUI 没有的用项目组件。
+- 令牌怎么组织、MDUI 的坑（`display:block` 会压坏输入框、按钮胶囊要连
+  host 一起改圆角、表单值走 `formdata` 事件）都写在
+  [`docs/admin-design-system.md`](docs/admin-design-system.md)。
+
+新增页面照抄任意一个 `templates/admin_*.html` 的结构即可，样式不用管。
+
 ## 接入第三方应用
 
 后台「应用 → 接入新应用」建一个客户端，只勾 **authorization_code** 就够

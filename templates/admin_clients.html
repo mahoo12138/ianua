@@ -1,12 +1,12 @@
 {{define "admin_clients.html"}}{{template "admin_head" .}}
     <section class="panel">
       <div class="panel-h">
-        <form method="get" action="{{.Prefix}}/admin/clients" class="row" style="gap:8px">
-          <input class="input" type="search" name="q" value="{{.Query}}" placeholder="按应用名搜索" style="width:240px;height:34px;font-size:13.5px">
-          <button class="b" type="submit">搜索</button>
-          {{if .Query}}<a class="b sm" href="{{.Prefix}}/admin/clients">清除</a>{{end}}
+        <form method="get" action="{{.Prefix}}/admin/clients" class="row">
+          <mdui-text-field name="q" value="{{.Query}}" placeholder="按应用名搜索" variant="outlined" style="width:280px"></mdui-text-field>
+          <mdui-button variant="outlined" type="submit">搜索</mdui-button>
+          {{if .Query}}<mdui-button variant="text" href="{{.Prefix}}/admin/clients">清除</mdui-button>{{end}}
         </form>
-        <a class="b primary" href="{{.Prefix}}/admin/clients/new">接入新应用</a>
+        <mdui-button variant="filled" href="{{.Prefix}}/admin/clients/new">接入新应用</mdui-button>
       </div>
       {{if .Clients}}
       <div class="scroll">

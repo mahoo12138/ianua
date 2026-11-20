@@ -162,7 +162,8 @@ func main() {
 	devMode = os.Getenv("IANUA_DEV") != ""
 	if devMode {
 		tplFS = os.DirFS(".")
-		log.Printf("开发模式:模板从磁盘实时加载,改 templates/ 刷新即见(无需重启)")
+		staticFS = os.DirFS(".")
+		log.Printf("开发模式:模板与静态资源从磁盘实时加载,改 templates/ 或 static/ 刷新即见(无需重启)")
 	} else {
 		tplFS = embedTemplates
 	}
@@ -246,6 +247,8 @@ func main() {
 	mux.HandleFunc("POST /admin/clients/{id}/delete", adminAction(adminClientDelete))
 	mux.HandleFunc("GET /admin/mail", requireAdmin(adminMail))
 	mux.HandleFunc("GET /themes-assets/{theme}/{file}", handleThemeAsset)
+	// 管理后台的静态资源：MDUI + 设计令牌 + 后台样式与交互（自包含，不走 CDN）
+	mux.HandleFunc("GET /admin-assets/", handleAdminAssets)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		fmt.Fprintln(w, "ok")
