@@ -2,11 +2,15 @@
     {{if .Ident}}
     <div class="row" style="margin-bottom:20px">
       {{if eq .Ident.State "active"}}
-      <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/state">
-        {{template "csrf" .}}
-        <input type="hidden" name="state" value="inactive">
-        <button class="b" type="submit">停用账号</button>
-      </form>
+        {{if .IdentIsOwner}}
+        <span class="tag">站点所有者 · 不可停用</span>
+        {{else}}
+        <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/state">
+          {{template "csrf" .}}
+          <input type="hidden" name="state" value="inactive">
+          <button class="b" type="submit">停用账号</button>
+        </form>
+        {{end}}
       {{else}}
       <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/state">
         {{template "csrf" .}}
@@ -150,6 +154,14 @@
       </section>
       {{end}}
 
+      {{if .IdentIsOwner}}
+      <section class="panel">
+        <div class="panel-h"><h2>删除账号</h2></div>
+        <div class="panel-b">
+          <p class="hint">这是站点所有者账号，删除或停用会让后台无人可进，所以这里不提供入口。确实要移除它，先把上面的所有权转给另一个账号。</p>
+        </div>
+      </section>
+      {{else}}
       <section class="panel danger-zone">
         <div class="panel-h"><h2>删除账号</h2></div>
         <div class="panel-b">
@@ -162,6 +174,7 @@
           </form>
         </div>
       </section>
+      {{end}}
     </div>
 
     <details style="margin-top:20px">

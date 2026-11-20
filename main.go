@@ -199,6 +199,8 @@ func main() {
 	}
 	loadUIConfig()
 	loadSiteState()
+	// 所有者账号被直接删掉时（绕过后台），清空记录让站点能重新认领
+	clearOwnerIfGone()
 	// 认领既有账号（老部署升级上来时 site.json 还不存在）。
 	// 放后台跑：Kratos 没起来或慢，不该拖住门户启动。
 	go adoptExistingOwner()

@@ -460,6 +460,13 @@ func adminIdentityState(w http.ResponseWriter, r *http.Request, s *Session) {
 		http.Redirect(w, r, flash(basePath+"/admin/identities", "err", err.Error()), http.StatusSeeOther)
 		return
 	}
+	// 停用所有者等于把自己锁在门外：Kratos 不允许停用的账号登录，
+	// 而后台又把管理权绑在这个账号上。要停也得先转移所有权。
+	if state == "inactive" && id == siteOwnerID() {
+		http.Redirect(w, r, flash(basePath+"/admin/identities/"+id, "err",
+			"这是站点所有者账号，停用后没人能进后台。请先转移所有权。"), http.StatusSeeOther)
+		return
+	}
 	if err := updateIdentity(id, ident.Traits, state, nil); err != nil {
 		http.Redirect(w, r, flash(basePath+"/admin/identities/"+id, "err", err.Error()), http.StatusSeeOther)
 		return
@@ -532,6 +539,14 @@ func adminIdentityDelete(w http.ResponseWriter, r *http.Request, s *Session) {
 	id := r.PathValue("id")
 	if identityEmail(s.Identity) == "" {
 		http.Error(w, "bad caller", http.StatusForbidden)
+		return
+	}
+	// 站点所有者不能删：删完 owner_id 指向不存在的账号，谁都进不来后台。
+	// 正确顺序是先把所有权转给别人，再来删这个账号。（这条要在"不能删自己"之前，
+	// 否则所有者删自己时提示的是另一回事）
+	if id == siteOwnerID() {
+		http.Redirect(w, r, flash(basePath+"/admin/identities/"+id, "err",
+			"这是站点所有者账号，删除会让后台无人可进。请先在另一个账号的详情页点「设为站点所有者」，再回来删除。"), http.StatusSeeOther)
 		return
 	}
 	// 不许删掉自己，否则后台立刻锁死

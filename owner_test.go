@@ -96,6 +96,22 @@ func TestRenderOwnerUI(t *testing.T) {
 	if !bytes.Contains([]byte(out), []byte("普通用户")) {
 		t.Error("用户详情缺少角色标记")
 	}
+	if !bytes.Contains([]byte(out), []byte("删除用户")) {
+		t.Error("普通用户应保留删除入口")
+	}
+
+	// 所有者自己：不允许删除/停用，只提示先转移
+	d.IdentIsOwner, d.IdentIsAdmin = true, true
+	d.Ident = &adminIdentity{ID: "id-1", State: "active", Traits: map[string]any{"email": "owner@example.com"}}
+	out = renderOne("admin_identity.html", d)
+	for _, forbidden := range []string{"删除用户", "停用账号"} {
+		if bytes.Contains([]byte(out), []byte(forbidden)) {
+			t.Errorf("所有者不应出现 %q 入口", forbidden)
+		}
+	}
+	if !bytes.Contains([]byte(out), []byte("不可停用")) {
+		t.Error("所有者缺少不可停用提示")
+	}
 
 	// 登录页：未认领时给出提示
 	fd := &PageData{Title: "登录", Kind: "login", SiteUninitialized: true}

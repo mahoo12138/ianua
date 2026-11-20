@@ -26,6 +26,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -205,6 +207,41 @@ func adoptExistingOwner() bool {
 	}
 	claimLocked(best.ID, traitEmail(best.Traits), "adopt")
 	return true
+}
+
+// ownerAlive 确认所有者账号还在。只在启动时用一次。
+// 校验的意义：万一有人绕过本后台直接调 Admin API 删了 owner，或者从旧版本
+// 升级上来时 owner 已经不在了，站点要能重新认领，而不是永远锁死。
+func ownerAlive() bool {
+	id := siteOwnerID()
+	if id == "" {
+		return false
+	}
+	res, err := adminAPI("GET", "/admin/identities/"+url.PathEscape(id), nil)
+	if err != nil {
+		// 网络/Kratos 暂不可用：保守认为还在，不要因为一时连不上就把管理权清掉
+		return true
+	}
+	if res.code == http.StatusNotFound {
+		return false
+	}
+	return okCode(res.code)
+}
+
+// clearOwnerIfGone 在启动时清理指向已删账号的所有者记录，让站点重新可认领
+func clearOwnerIfGone() {
+	if siteOwnerID() == "" || ownerAlive() {
+		return
+	}
+	siteMu.Lock()
+	siteSt.OwnerID, siteSt.OwnerEmail = "", ""
+	siteSt.ClaimMode, siteSt.ClaimedAt = "", ""
+	err := saveSiteStateLocked()
+	siteMu.Unlock()
+	if err != nil {
+		log.Printf("清理失效的站点所有者失败: %v", err)
+	}
+	log.Printf("站点所有者账号已不存在，已清空记录；下一个登录的账号会重新认领")
 }
 
 // maybeClaimOwnership 在站点未认领时，把当前登录者设为所有者。
