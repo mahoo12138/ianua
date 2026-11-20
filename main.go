@@ -41,6 +41,14 @@ var (
 	kratosURL = env("KRATOS_PUBLIC_URL", "http://kratos:4433")
 	hydraURL  = env("HYDRA_ADMIN_URL", "http://hydra:4445")
 	siteBase  = strings.TrimRight(env("PUBLIC_BASE_URL", "https://id.mahoo12138.cn"), "/")
+	// Hydra 的 issuer，也就是 OIDC 的"本体"地址：/oauth2/auth、/userinfo、
+	// /.well-known/openid-configuration 全挂在它下面。
+	//
+	// 同域部署时它就等于 siteBase；本项目默认拆成两个域（UI 占 id.、协议占
+	// auth.，因为 issuer 必须独占根路径），这时必须显式设置——否则后台会把
+	// UI 地址当成 issuer 展示给用户，用户照着填进应用，点登录就会打到
+	// id.x/oauth2/auth 上直接 404（踩过）。
+	hydraIssuer = strings.TrimRight(env("HYDRA_ISSUER", siteBase), "/")
 	// 浏览器侧看到的 UI 前缀。当前 UI 独占 id 子域根路径，故为空串；
 	// 若要搬回子路径（如单域名下的 /ui），设 UI_BASE_PATH=/ui 即可，代码无需改动。
 	basePath = normalizeBase(os.Getenv("UI_BASE_PATH"))
@@ -110,6 +118,7 @@ type PageData struct {
 	CSRF         string
 	AdminEmail   string
 	Issuer       string
+	SiteBase     string // UI 所在域，用于提示 issuer 与 UI 不同域的情况
 	Query        string
 	Msg          string
 	ErrMsg       string
@@ -231,7 +240,7 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Printf("ianua listening on %s (kratos=%s hydra=%s site=%s%s)", listen, kratosURL, hydraURL, siteBase, basePath)
+	log.Printf("ianua listening on %s (kratos=%s hydra=%s site=%s%s issuer=%s)", listen, kratosURL, hydraURL, siteBase, basePath, hydraIssuer)
 	log.Fatal(srv.ListenAndServe())
 }
 

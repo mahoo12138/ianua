@@ -156,6 +156,10 @@ services:
       KRATOS_ADMIN_URL: "http://kratos:4434"
       HYDRA_ADMIN_URL: "http://hydra:4445"
       PUBLIC_BASE_URL: "https://${ID_DOMAIN}"
+      # Hydra 的 issuer（OIDC 协议域）。ID_DOMAIN 与 AUTH_DOMAIN 相同时可省略
+      # （会回退到 PUBLIC_BASE_URL）；拆成两个域时必须给，否则后台「复制到
+      # 对方应用」会显示 UI 地址，应用填了就会打到 /oauth2/auth 上 404。
+      HYDRA_ISSUER: "https://${AUTH_DOMAIN:-${ID_DOMAIN}}"
       # UI 挂载前缀。默认根路径；若想复用同一个域挂在子路径下，填 /ui 即可，代码无需改动。
       UI_BASE_PATH: "${UI_BASE_PATH:-/}"
       # 能进管理后台的 Kratos 账号邮箱，逗号分隔，留空则关闭后台入口

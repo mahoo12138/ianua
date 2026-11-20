@@ -34,7 +34,11 @@
               </td>
               <td>
                 <span class="val">{{.Issuer}}</span>
-                <p class="hint">支持 Discovery 的应用只填这一项，授权/Token/UserInfo 端点会自动拉取。<b>以这里的值为准</b>，不要拿后台地址自己拼——issuer 可能是另一个域名。</p>
+                {{if ne .Issuer .SiteBase}}
+                <p class="hint" style="color:var(--brand)"><b>注意不是 {{.SiteBase}}</b>。本门户把「你登录的界面」和「OIDC 协议端点」分在两个域：界面在 <code>{{.SiteBase}}</code>，协议在 <code>{{.Issuer}}</code>。填成界面那个域，点登录会直接 404——<code>/oauth2/auth</code> 不存在于界面域。</p>
+                {{else}}
+                <p class="hint">支持 Discovery 的应用只填这一项，授权/Token/UserInfo 端点会自动拉取。<b>以这里的值为准</b>，不要拿后台地址自己拼。</p>
+                {{end}}
               </td>
               <td><button class="b sm" type="button" data-copy="{{.Issuer}}">复制</button></td>
             </tr>

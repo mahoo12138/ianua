@@ -197,6 +197,12 @@ Client Secret / Scope / claim 名逐行列好，每行带复制按钮——照�
 | Scope | `openid profile email`（要离线访问再加 `offline_access`） |
 | 回调地址 | 各应用自己的，必须与后台登记的完全一致 |
 
+> **Issuer 是协议域，不是界面域。** 本项目把两者拆开了（见上面的双域说明）：
+> 用户登录看到的是 `ID_DOMAIN`，而 `/oauth2/auth`、`/userinfo`、
+> `/.well-known/openid-configuration` 全在 `AUTH_DOMAIN` 下。把 issuer 填成
+> `ID_DOMAIN` 的话，点登录会直接 404。后台「复制到对方应用」里显示的
+> Issuer 就是权威值——两个域不同时那里会额外标出「注意不是 …」。
+
 > Secret 存的是 bcrypt 哈希，取不回原文。所以它不是"丢了"——对方应用里那份能用
 > 就别管它；确实需要一份新的，点「重置密钥」，旧值立刻失效、新值只显示一次。
 
