@@ -43,13 +43,13 @@ var themeCatalog = map[string]themeInfo{
 	"aurora":  {Label: "暗色极光", Desc: "深空渐变光晕 + 玻璃拟态卡片，恒为暗色", Swatch: []string{"#5b7cfa", "#38bdf8", "#12182f", "#070b18"}},
 	"split":   {Label: "分屏企业风", Desc: "左侧品牌叙事区 + 右侧表单，窄屏折叠为顶栏", Swatch: []string{"#173d75", "#2f62ab", "#f6f8fb", "#101722"}},
 	"mono":    {Label: "极简纸感", Desc: "无卡片、细分割线、下划线输入框，纸面排版", Swatch: []string{"#1c1b15", "#faf9f7", "#c9c6ba", "#8f8b7c"}},
-	      "mc":      {Label: "像素方块", Desc: "Minecraft 经典菜单：暗化泥土平铺、草方块地平线、像素字体与闪烁标语", Swatch: []string{"#7cbd6b", "#79553a", "#ffff55", "#4c7f30"}},
+	"mc":      {Label: "像素方块", Desc: "Minecraft 经典菜单：暗化泥土平铺、草方块地平线、像素字体与闪烁标语", Swatch: []string{"#7cbd6b", "#79553a", "#ffff55", "#4c7f30"}},
 }
 
 var (
-	themeSets      map[string]*template.Template // 主题名 → 模板集
-	themeNames     []string                      // 可用主题名（按目录扫描结果排序）
-	assetVersions  = map[string]map[string]string{} // 主题 → 资源文件 → 内容短哈希（缓存穿透用）
+	themeSets     map[string]*template.Template    // 主题名 → 模板集
+	themeNames    []string                         // 可用主题名（按目录扫描结果排序）
+	assetVersions = map[string]map[string]string{} // 主题 → 资源文件 → 内容短哈希（缓存穿透用）
 )
 
 // portalPagePatterns 是每套模板集都要包含的共享页：

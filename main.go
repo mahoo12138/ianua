@@ -136,6 +136,16 @@ type PageData struct {
 	DefaultTheme string            // 当前全局默认主题名
 	ClientThemes map[string]string // 外观页：应用 → 已绑定主题
 	ClientTheme  string            // client 表单：当前编辑应用的绑定值（空 = 跟随默认）
+
+	// ---- 站点所有者（管理员来源，见 owner.go） ----
+	OwnerID           string
+	OwnerEmail        string
+	OwnerClaimMode    string // adopt / bootstrap / manual
+	OwnerClaimedAt    string
+	IsOwner           bool // 当前登录者是不是站点所有者
+	SiteUninitialized bool // 站点还没认领，第一个登录者将成为管理员
+	IdentIsOwner      bool // 用户详情页：这个账号是不是站点所有者
+	IdentIsAdmin      bool // 用户详情页：这个账号有没有后台权限（所有者或白名单）
 }
 
 // ScopeItem 是 consent 页展示的一行授权范围
@@ -188,6 +198,10 @@ func main() {
 		log.Fatalf("加载主题模板: %v", err)
 	}
 	loadUIConfig()
+	loadSiteState()
+	// 认领既有账号（老部署升级上来时 site.json 还不存在）。
+	// 放后台跑：Kratos 没起来或慢，不该拖住门户启动。
+	go adoptExistingOwner()
 
 	if *health {
 		os.Exit(probe())
@@ -219,6 +233,8 @@ func main() {
 	mux.HandleFunc("POST /admin/sessions/{id}/revoke", adminAction(adminSessionRevoke))
 	mux.HandleFunc("GET /admin/appearance", requireAdmin(adminAppearance))
 	mux.HandleFunc("POST /admin/appearance", adminAction(adminAppearanceSetDefault))
+	// 站点所有者转移（管理员来源见 owner.go）
+	mux.HandleFunc("POST /admin/owner", adminAction(adminSetOwner))
 	mux.HandleFunc("GET /admin/clients", requireAdmin(adminClients))
 	mux.HandleFunc("GET /admin/clients/new", requireAdmin(adminClientNew))
 	mux.HandleFunc("POST /admin/clients", adminAction(adminClientCreate))
@@ -274,6 +290,9 @@ func render(w http.ResponseWriter, name string, data *PageData) {
 		data.At = time.Now().Format("2006-01-02 15:04")
 	}
 	data.Prefix = basePath
+	// 未认领的站点要在登录/注册页明确告知：第一个账号就是管理员，
+	// 否则用户不知道现在该干什么（也提醒部署者尽快注册，别让陌生人抢走）
+	data.SiteUninitialized = siteUninitialized()
 	if devMode {
 		// 开发模式逐请求重解析:改模板保存刷新即见;解析失败沿用上一版可渲染的模板
 		reloadMu.Lock()
@@ -306,9 +325,13 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 	d := &PageData{Title: "身份中心", Kind: "welcome", Session: s}
 	d.Theme = pickTheme(w, r, "")
 	if s != nil && s.Identity != nil {
+		// 站点还没有所有者时，登录者在这里拿到管理权（见 owner.go）。
+		// 注册完成后的默认跳转正是 /welcome，所以第一个注册的人会走到这里。
+		maybeClaimOwnership(s)
 		d.Identity = s.Identity.Traits
 		d.Members = []string{s.Identity.ID}
-		d.IsAdmin = isAdminEmail(identityEmail(s.Identity))
+		d.IsAdmin = isAdminIdentity(s.Identity)
+		d.IsOwner = isSiteOwner(s.Identity)
 	}
 	render(w, "welcome.html", d)
 }

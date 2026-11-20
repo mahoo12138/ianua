@@ -5,8 +5,9 @@ package main
 // 设计取舍：
 //   - Ory 开源版没有管理界面，管理面只有 Admin API（Kratos 4434 / Hydra 4445）。
 //     这两个端口都不暴露公网，所以后台只能由本进程（容器网络内）代理访问。
-//   - 鉴权不另建账号体系：复用 Kratos session，再叠一层邮箱白名单（ADMIN_EMAILS）。
-//     好处是没有第二套密码，坏处是「能登录 ≠ 能管理」，白名单是唯一闸门。
+//   - 鉴权不另建账号体系：复用 Kratos session，再叠一层管理员判定。
+//     管理员 = 站点所有者（第一个注册/登录的账号，见 owner.go）或 ADMIN_EMAILS
+//     白名单里的账号。前者让新部署开箱可用，后者用于应急和多管理员。
 //   - 所有写操作走 POST + 双提交 CSRF token + Origin 校验。
 
 import (
@@ -26,7 +27,9 @@ import (
 
 var (
 	kratosAdminURL = env("KRATOS_ADMIN_URL", "http://kratos:4434")
-	adminEmails    = splitSet(env("ADMIN_EMAILS", "mahoo@mahoo12138.cn"))
+	// 留空是默认：管理员由「站点所有者」机制产生（见 owner.go）。
+	// 只有需要额外加人、或 owner 账号被误删时，才在这里补邮箱（逗号分隔）。
+	adminEmails = splitSet(env("ADMIN_EMAILS", ""))
 )
 
 func splitSet(s string) map[string]bool {
@@ -113,7 +116,10 @@ func identityEmail(id *Identity) string {
 
 func isAdminEmail(email string) bool { return adminEmails[strings.ToLower(email)] }
 
-// requireAdmin 要求：有效 Kratos session + 邮箱在白名单里
+// requireAdmin 要求：有效 Kratos session + 管理员身份。
+//
+// 进到这里先给「站点还没所有者」的情况一次认领机会：新部署时第一个登录的人
+// 就此成为管理员，不必再手改环境变量。已认领的站点这一步只读内存。
 func requireAdmin(h func(http.ResponseWriter, *http.Request, *Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := whoami(cookieOf(r))
@@ -125,12 +131,24 @@ func requireAdmin(h func(http.ResponseWriter, *http.Request, *Session)) http.Han
 			http.Redirect(w, r, uiURL("/login?return_to="+url.QueryEscape(back)), http.StatusSeeOther)
 			return
 		}
-		if !isAdminEmail(identityEmail(s.Identity)) {
+		maybeClaimOwnership(s)
+		if !isAdminIdentity(s.Identity) {
+			// 站点还没有所有者时，措辞要给出下一步，而不是一句"白名单"
+			msg := "当前登录账号（" + identityEmail(s.Identity) + "）不是本站管理员。"
+			if siteUninitialized() {
+				msg = "本站还没有确定管理员。请先在门户注册一个账号，第一个登录的账号会自动成为站点所有者。"
+			} else {
+				ownerID, ownerEmail := siteOwner()
+				if ownerEmail != "" {
+					msg += "管理员是 " + ownerEmail + "；如需换人，可在该账号的用户详情页转移所有权。"
+				}
+				_ = ownerID
+			}
 			d := &PageData{
 				Title:    "无权访问",
-				Subtitle: "管理后台仅限白名单账号",
+				Subtitle: "管理后台仅限管理员",
 				Kind:     "error",
-				Error:    "当前登录账号（" + identityEmail(s.Identity) + "）不在管理白名单内。",
+				Error:    msg,
 			}
 			w.WriteHeader(http.StatusForbidden)
 			render(w, "error.html", d)
@@ -192,7 +210,9 @@ func csrfOK(r *http.Request) bool {
 
 // adminPage 负责把每个后台页面共用的字段填好
 func adminPage(w http.ResponseWriter, r *http.Request, s *Session, nav, title string) *PageData {
-	return &PageData{
+	ownerID, ownerEmail := siteOwner()
+	claimMode, claimedAt := siteOwnerClaimMode()
+	d := &PageData{
 		Title:      title,
 		Nav:        nav,
 		AdminEmail: identityEmail(s.Identity),
@@ -202,7 +222,14 @@ func adminPage(w http.ResponseWriter, r *http.Request, s *Session, nav, title st
 		Session:    s,
 		Msg:        r.URL.Query().Get("msg"),
 		ErrMsg:     r.URL.Query().Get("err"),
+
+		OwnerID:        ownerID,
+		OwnerEmail:     ownerEmail,
+		OwnerClaimMode: claimMode,
+		OwnerClaimedAt: claimedAt,
+		IsOwner:        s.Identity != nil && s.Identity.ID == ownerID,
 	}
+	return d
 }
 
 // flash 生成带提示的回跳地址。
@@ -366,6 +393,9 @@ func adminIdentityDetail(w http.ResponseWriter, r *http.Request, s *Session) {
 	}
 	d.Ident = ident
 	d.Title = traitEmail(ident.Traits)
+	// 详情页要告诉操作者这个账号现在是什么角色，以及能不能接管站点
+	d.IdentIsOwner = ident.ID == d.OwnerID
+	d.IdentIsAdmin = d.IdentIsOwner || isAdminEmail(traitEmail(ident.Traits))
 	sessions, err := listSessions(id)
 	if err != nil {
 		d.ErrMsg = err.Error()
@@ -791,6 +821,26 @@ func adminClientDelete(w http.ResponseWriter, r *http.Request, s *Session) {
 		return
 	}
 	http.Redirect(w, r, flash(basePath+"/admin/clients", "msg", "应用已删除"), http.StatusSeeOther)
+}
+
+// ---------- 站点所有者 ----------
+
+// adminSetOwner 把站点所有权交给指定账号。
+// 转移后自己若不在 ADMIN_EMAILS 里就会立刻失去后台权限——这是预期的，
+// 页面上按钮带了二次确认。
+func adminSetOwner(w http.ResponseWriter, r *http.Request, s *Session) {
+	id := r.PostFormValue("identity_id")
+	back := basePath + "/admin/identities/" + id
+	ident, err := getIdentity(id)
+	if err != nil {
+		http.Redirect(w, r, flash(back, "err", "找不到该账号："+err.Error()), http.StatusSeeOther)
+		return
+	}
+	if err := transferOwner(ident); err != nil {
+		http.Redirect(w, r, flash(back, "err", err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, flash(back, "msg", "站点所有权已转给 "+traitEmail(ident.Traits)), http.StatusSeeOther)
 }
 
 // ---------- 外观（登录页主题） ----------

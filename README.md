@@ -49,11 +49,13 @@ ianua 把这些都做成页面。
 git clone https://github.com/<you>/ianua.git && cd ianua
 
 ./scripts/gen-env.sh          # 生成 .env 并填入随机密钥
-vi .env                       # 至少填 ID_DOMAIN / AUTH_DOMAIN / ADMIN_EMAILS
+vi .env                       # 至少填 ID_DOMAIN / AUTH_DOMAIN 两个域名
 docker compose up -d --build
 ```
 
-打开 `https://<ID_DOMAIN>/`，注册第一个账号。
+打开 `https://<ID_DOMAIN>/`，注册第一个账号 —— **它就是站点管理员**。
+服务刚起来时库是空的，第一个完成注册并登录的账号自动成为站点所有者，
+不需要提前配置任何邮箱；之后所有用户与应用的增删改都在 `/admin` 里做。
 
 首次构建会拉 `golang:1.24-alpine`（约 250 MB，之后走缓存）。
 不想让 Go 工具链占磁盘的话，用本机交叉编译的快路径：
@@ -74,7 +76,7 @@ COURIER_SMTP_CONNECTION_URI=smtps://you%40qq.com:授权码@smtp.qq.com:465/
 COURIER_SMTP_FROM_ADDRESS=you@qq.com
 ```
 
-把邮箱写进 `ADMIN_EMAILS`，重新 `up -d`，就能进 `https://<ID_DOMAIN>/admin`。
+注册完直接打开 `https://<ID_DOMAIN>/admin` 就是后台——这个账号已经是站点所有者了。
 
 ---
 
@@ -147,7 +149,7 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 | `SECRETS_CIPHER` | ✅ | 16 字节 hex（32 字符）。换掉 = 已加密凭据解不开 |
 | `SECRETS_SYSTEM` | ✅ | Hydra 系统密钥 |
 | `PAIRWISE_SALT` | ✅ | pairwise subject 的盐 |
-| `ADMIN_EMAILS` | 建议 | 能进 `/admin` 的账号，逗号分隔；留空 = 关闭后台入口 |
+| `ADMIN_EMAILS` | | 额外管理员白名单，逗号分隔。通常留空——管理员由站点所有者机制自动产生 |
 | `SITE_NAME` | | 显示名（WebAuthn rp.display_name / TOTP 发行者 / 发件人名） |
 | `COURIER_SMTP_*` | | 邮件；默认指向内置 mailpit |
 | `UI_BASE_PATH` | | 默认 `/`。改成 `/ui` 就挂到子路径 |
@@ -171,8 +173,25 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 | `/admin/appearance` | 登录页主题：切换全局默认、给每个应用绑定专属主题、在线预览 |
 | `/admin/mail` | courier 队列最近 20 封 |
 
-**鉴权**：复用 Kratos session + `ADMIN_EMAILS` 白名单，没有第二套密码。
-未登录 303 到 `/login?return_to=/admin`；登录了但不在白名单 → 403。
+**管理员是怎么来的**：不需要提前配任何人。站点第一次启动时库里没有账号，第一个
+完成注册并登录的人自动成为**站点所有者**，拥有后台全部权限。所有者记在
+`/data/site.json`（与主题配置同卷），存的是 identity ID 而不是邮箱——改邮箱
+不会丢掉管理权。
+
+三种来源，后台概览会显示是哪一种：
+
+| 来源 | 什么时候发生 |
+|---|---|
+| `bootstrap` | 空站点的第一个登录者 |
+| `adopt` | 从老版本升级上来、还没有 `site.json`，启动时自动认领（优先 `ADMIN_EMAILS`，否则最早创建的启用账号） |
+| `manual` | 在某个用户的详情页点「设为站点所有者」转移 |
+
+换人不用改环境变量、不用重启：打开目标账号的详情页转移即可。转移后你自己若不
+在 `ADMIN_EMAILS` 里，会立刻失去后台入口——这也是 owner 账号被误删时的应急出口。
+`ADMIN_EMAILS` 现在还留着的作用就是这个：多管理员共管，或者所有者账号翻车时救命。
+
+**鉴权**：复用 Kratos session + 所有者/白名单判定，没有第二套密码。
+未登录 303 到 `/login?return_to=/admin`；登录了但不是管理员 → 403。
 
 **写操作防护**：POST-only + 双提交 CSRF + `Origin` 校验；响应带
 `Cache-Control: no-store`、`X-Frame-Options: DENY`。
@@ -318,7 +337,7 @@ discovery 校验 scope，把它的 scope 列表改成只写 `openid` 也能拿�
 - ianua 跑在本机 `:18099`,`IANUA_DEV=1` → **改 `templates/` 刷新即见**(逐请求重解析),改 `.go` 自动重建重启
 - Kratos/Hydra 起在独立 compose 项目(`ianua-dev`),端口发布到本机回环,数据在 `./data-dev`,与正式栈完全隔离
 - 表单直接 POST 到 `localhost:4433`,cookie 按 host 存在 localhost 上(端口不隔离 cookie),所以不需要 nginx
-- 首次使用:打开 <http://localhost:13012> 收验证邮件,注册一个邮箱在 `ADMIN_EMAILS` 里的账号即可进后台
+- 首次使用:打开 <http://localhost:13012> 收验证邮件,注册第一个账号即可进后台（它是站点所有者）
 - 全停后端:`DATA_DIR=./data-dev docker compose -p ianua-dev -f compose.yaml -f compose.dev.yaml down`
 
 正式运行时模板 `embed` 进二进制,改 HTML 仍要重新编译;compose.dev.yaml 只在开发时叠加,别用到正式栈。
@@ -417,7 +436,8 @@ cipher 是 16 字节（32 hex 字符），写成 64 位 hex 会启动失败。`s
 ## 安全
 
 - `.env` 已在 `.gitignore`，密钥只在本地；仓库里只有 `.env.example`
-- `ADMIN_EMAILS` 留空则 `/admin` 对所有人关闭
+- **部署后请立刻注册第一个账号**：空站点的第一个登录者即成为管理员。若服务在
+  注册完成前就公网可达，理论上可能被别人抢注；抢先一步即可，之后注册的都是普通用户
 - Admin API 端口（4434 / 4445）不映射宿主、nginx 无路由，只在容器网络内
 - 容器以非 root（uid 10001）运行，`FROM scratch` 无 shell
 - 反代请确保传 `X-Forwarded-Proto`，否则 Kratos 生成的 URL 会退化成 http

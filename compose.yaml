@@ -162,8 +162,11 @@ services:
       HYDRA_ISSUER: "https://${AUTH_DOMAIN:-${ID_DOMAIN}}"
       # UI 挂载前缀。默认根路径；若想复用同一个域挂在子路径下，填 /ui 即可，代码无需改动。
       UI_BASE_PATH: "${UI_BASE_PATH:-/}"
-      # 能进管理后台的 Kratos 账号邮箱，逗号分隔，留空则关闭后台入口
+      # 额外管理员白名单（逗号分隔）。通常留空：管理员由「站点所有者」自动产生，
+      # 首个注册并登录的账号即成为所有者，可在后台转移。补邮箱用于多人共管或应急。
       ADMIN_EMAILS: "${ADMIN_EMAILS:-}"
+      # 站点所有者状态落盘位置（默认与主题配置同卷）
+      SITE_STATE_PATH: "${SITE_STATE_PATH:-/data/site.json}"
       # 登录页主题选择（全局默认 + 每应用覆盖）的落盘位置
       UI_CONFIG_PATH: "/data/ui.json"
       # 内存护栏：常态 3~10MB，异常场景也不会把宿主机吃穿

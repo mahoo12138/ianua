@@ -62,6 +62,12 @@
               {{range $k, $v := .Ident.Credentials}}<span class="tag mono">{{$k}}</span> {{end}}
               {{if not .Ident.Credentials}}<span class="tag plain">无</span>{{end}}
             </dd>
+            <dt>站点角色</dt>
+            <dd>
+              {{if .IdentIsOwner}}<span class="tag">站点所有者</span>
+              {{else if .IdentIsAdmin}}<span class="tag plain">白名单管理员</span>
+              {{else}}<span class="tag plain">普通用户</span>{{end}}
+            </dd>
             <dt>地址</dt>
             <dd>
               {{range .Ident.VerifiableAddresses}}
@@ -126,6 +132,23 @@
           </form>
         </div>
       </section>
+
+      {{if not .IdentIsOwner}}
+      <section class="panel">
+        <div class="panel-h"><h2>站点所有者</h2></div>
+        <div class="panel-b">
+          <p class="hint" style="margin-bottom:12px">
+            把站点所有权转给这个账号。当前所有者是 <b>{{.OwnerEmail}}</b>；转移后你若不是白名单管理员，会立即失去后台入口。
+            所有者不需要改 <code>ADMIN_EMAILS</code>，也不需要重启容器。
+          </p>
+          <form method="post" action="{{.Prefix}}/admin/owner">
+            {{template "csrf" .}}
+            <input type="hidden" name="identity_id" value="{{.Ident.ID}}">
+            <button class="b" type="submit" onclick="return confirm('把站点所有权转给 {{trait .Ident.Traits "email"}}？转移后你可能失去后台入口。')">设为站点所有者</button>
+          </form>
+        </div>
+      </section>
+      {{end}}
 
       <section class="panel danger-zone">
         <div class="panel-h"><h2>删除账号</h2></div>

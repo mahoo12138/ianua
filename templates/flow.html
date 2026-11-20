@@ -2,6 +2,13 @@
     <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
     {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
 
+    {{if and .SiteUninitialized (or (eq .Kind "login") (eq .Kind "registration"))}}
+    <div style="margin:14px 0 18px; padding:11px 14px; border:1px solid currentColor; border-radius:10px; font-size:12.5px; line-height:1.65; opacity:.85">
+      <b>这是全新站点，还没有管理员。</b><br>
+      第一个完成注册并登录的账号会自动成为站点所有者，之后可在这里管理用户与接入的应用。
+    </div>
+    {{end}}
+
     {{if .Flow}}{{if .Flow.Error}}<div class="block">{{.Flow.Error.Message}}</div>{{end}}{{end}}
     {{range .Messages}}<div class="block">{{.Text}}</div>{{end}}
 
