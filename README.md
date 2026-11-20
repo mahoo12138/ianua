@@ -167,7 +167,7 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 | `/admin/identities` | 用户列表 + 按标识精确搜索；新建用户（可设初始密码） |
 | `/admin/identities/{id}` | 改资料、启用停用、重置密码（同时踢掉旧会话）、注销会话、删除 |
 | `/admin/clients` | OIDC 客户端列表；新建后 `client_secret` 只显示一次 |
-| `/admin/clients/{id}` | 改回调 / scope / 授权类型 / 公共客户端(PKCE) / 跳过同意页 / 登录页主题；侧栏给出该应用要填的 issuer 与端点 |
+| `/admin/clients/{id}` | 改回调 / scope / 授权类型 / 公共客户端(PKCE) / 跳过同意页 / 登录页主题；侧栏给出该应用要填的 issuer 与端点；**重置密钥** |
 | `/admin/appearance` | 登录页主题：切换全局默认、给每个应用绑定专属主题、在线预览 |
 | `/admin/mail` | courier 队列最近 20 封 |
 
@@ -176,6 +176,69 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 
 **写操作防护**：POST-only + 双提交 CSRF + `Origin` 校验；响应带
 `Cache-Control: no-store`、`X-Frame-Options: DENY`。
+
+## 接入第三方应用
+
+后台「应用 → 接入新应用」建一个客户端，只勾 **authorization_code** 就够
+（`refresh_token` 按需勾，用于离线访问）。`authorization_code` 是必选项，
+即使一个都不勾也会自动带上。
+
+### 应用侧要填的四个值
+
+| 项 | 值 |
+|---|---|
+| Issuer / 发现地址 | `https://<AUTH_DOMAIN>`（能自动发现时只填这个） |
+| Client ID / Secret | 后台创建后显示一次；丢了用编辑页的「重置密钥」重新生成 |
+| Scope | `openid profile email`（要离线访问再加 `offline_access`） |
+| 回调地址 | 各应用自己的，必须与后台登记的完全一致 |
+
+手动填端点时：
+
+```text
+Authorization  https://<AUTH_DOMAIN>/oauth2/auth
+Token          https://<AUTH_DOMAIN>/oauth2/token
+Userinfo       https://<AUTH_DOMAIN>/userinfo
+Logout         https://<AUTH_DOMAIN>/oauth2/sessions/logout
+```
+
+### 能拿到的 claim
+
+`userinfo` 与 `id_token` 返回同一组 claim（实测输出）：
+
+| claim | 来源 | 示例 |
+|---|---|---|
+| `sub` | identity UUID，永久稳定 | `4114aeb6-36cb-4d7e-…` |
+| `email` / `email_verified` | traits.email | `you@example.com` / `true` |
+| `name` | traits.name 的 first + last | `Ma Hoo` |
+| `given_name` / `family_name` | traits.name | `Ma` / `Hoo` |
+| `preferred_username` | 回退为邮箱 | `you@example.com` |
+| `picture` | traits.picture（可选，后台可填） | `https://…/avatar.png` |
+
+补字段的办法：在 `deploy/kratos/identity.schema.json` 的 traits 里加属性，
+`claimsOf()` 会把 traits 原样摊平成 claim，不需要改 Go 代码。注意 schema 是
+`additionalProperties: false`，不声明的字段写不进去。
+
+### 字段映射怎么填（以 memos 为例）
+
+memos 的「字段映射」要填的是 **claim 名**，不是值。它的默认值正好对应本项目的输出：
+
+| memos 字段 | 填 | 说明 |
+|---|---|---|
+| 标识符（Identifier）* | `sub` | 最稳。改用邮箱的话，邮箱一变账号就断 |
+| 显示名称 | `name` | 没填姓名时为空，memos 会回退显示标识符 |
+| 邮箱 | `email` | 直接用 |
+| 头像链接（Avatar URL） | `picture` | 后台给用户填了头像 URL 才有值，否则对方用默认头像 |
+
+> **注意**：memos 只读取 userinfo 里的**字符串**字段。本项目的 `name` 在 Kratos
+> 里是 `{first,last}` 对象，但 `claimsOf()` 已经摊平成字符串，所以能直接用。
+
+### 一个已知限制
+
+Hydra 的 discovery 文档里 `scopes_supported` 只声明 `openid` / `offline` /
+`offline_access`，这是 Ory 硬编码的，v26 的配置 schema 不接受
+`oidc.scopes_supported`（设了会直接启动失败）。但 **`profile` / `email` 实际可用**：
+scope 只是被记录下来，claim 由 consent 阶段提供。若某个客户端死板地按
+discovery 校验 scope，把它的 scope 列表改成只写 `openid` 也能拿到同样多的 claim。
 
 ## 登录页主题
 
