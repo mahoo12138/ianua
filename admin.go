@@ -313,6 +313,7 @@ func adminIdentityCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	first := strings.TrimSpace(r.PostFormValue("first"))
 	last := strings.TrimSpace(r.PostFormValue("last"))
+	picture := strings.TrimSpace(r.PostFormValue("picture"))
 	pw := r.PostFormValue("password")
 
 	if email == "" || !strings.Contains(email, "@") {
@@ -327,6 +328,9 @@ func adminIdentityCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 	traits := map[string]any{"email": email}
 	if first != "" || last != "" {
 		traits["name"] = map[string]any{"first": first, "last": last}
+	}
+	if picture != "" {
+		traits["picture"] = picture
 	}
 	body := map[string]any{"schema_id": "default", "traits": traits}
 	if pw != "" {
@@ -462,6 +466,7 @@ func adminIdentityTraits(w http.ResponseWriter, r *http.Request, s *Session) {
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	first := strings.TrimSpace(r.PostFormValue("first"))
 	last := strings.TrimSpace(r.PostFormValue("last"))
+	picture := strings.TrimSpace(r.PostFormValue("picture"))
 	if email == "" || !strings.Contains(email, "@") {
 		http.Redirect(w, r, flash(basePath+"/admin/identities/"+id, "err", "邮箱格式不对"), http.StatusSeeOther)
 		return
@@ -475,9 +480,12 @@ func adminIdentityTraits(w http.ResponseWriter, r *http.Request, s *Session) {
 	if first != "" || last != "" {
 		traits["name"] = map[string]any{"first": first, "last": last}
 	}
+	if picture != "" {
+		traits["picture"] = picture
+	}
 	// 保留 schema 里其它自定义字段
 	for k, v := range ident.Traits {
-		if k == "email" || k == "name" {
+		if k == "email" || k == "name" || k == "picture" {
 			continue
 		}
 		traits[k] = v
@@ -627,14 +635,14 @@ func adminClientEdit(w http.ResponseWriter, r *http.Request, s *Session) {
 // clientBody 把表单拼成 Hydra 需要的结构。
 // 注意：PUT 是整体替换，字段必须全带，否则 Hydra 会清空没传的项。
 func clientBody(r *http.Request, withID string) map[string]any {
-	grants := []string{}
-	for _, g := range []string{"authorization_code", "refresh_token", "client_credentials"} {
+	// authorization_code 在表单里是 disabled 的"必选"项，浏览器不会提交它；
+	// 所以必须在这里无条件带上，否则只要用户勾了 refresh_token 就会把它丢掉
+	// （Hydra 收到一个不含 authorization_code 的 client，OIDC 登录会被直接拒绝）。
+	grants := []string{"authorization_code"}
+	for _, g := range []string{"refresh_token", "client_credentials"} {
 		if r.PostFormValue("grant_"+g) != "" {
 			grants = append(grants, g)
 		}
-	}
-	if len(grants) == 0 {
-		grants = []string{"authorization_code"}
 	}
 	method := "client_secret_basic"
 	if r.PostFormValue("public") != "" {
@@ -883,14 +891,11 @@ func jsonPreview(v any) string {
 
 // clientFromForm 用于创建失败时回填表单（避免用户重填）
 func clientFromForm(r *http.Request) *oidcClient {
-	grants := []string{}
-	for _, g := range []string{"authorization_code", "refresh_token", "client_credentials"} {
+	grants := []string{"authorization_code"} // 必选，与 clientBody 保持一致
+	for _, g := range []string{"refresh_token", "client_credentials"} {
 		if r.PostFormValue("grant_"+g) != "" {
 			grants = append(grants, g)
 		}
-	}
-	if len(grants) == 0 {
-		grants = []string{"authorization_code"}
 	}
 	method := "client_secret_basic"
 	if r.PostFormValue("public") != "" {
