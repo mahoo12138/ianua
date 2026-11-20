@@ -403,3 +403,91 @@ mdui-button::part(button) { border-radius: var(--radius-md); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ==========================================================================
+   侧边抽屉：MDUI 没有 side sheet，用 dialog 的 overlay/panel 两个 part 改造。
+   用于"新建/编辑"这类需要一屏填完、但不该占据页面的表单。
+   ========================================================================== */
+
+mdui-dialog.drawer::part(overlay) {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
+mdui-dialog.drawer::part(panel) {
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  margin: 0 0 0 auto;   /* overlay 是 block 布局，靠 auto 外边距贴右 */
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  animation: drawer-in 220ms cubic-bezier(.2, 0, 0, 1) both;
+}
+mdui-dialog.drawer::part(body) { overflow: auto; flex: 1; display: flex; flex-direction: column; }
+
+@keyframes drawer-in {
+  from { transform: translateX(32px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* 面板用本项目的表面色，MDUI 默认的 surface-container 偏蓝灰 */
+mdui-dialog::part(panel) { background: var(--color-surface); }
+/* 居中对话框给个下限，两个字段并排时不会挤成一条 */
+mdui-dialog:not(.drawer)::part(panel) { min-width: min(480px, calc(100vw - 48px)); }
+
+/* 内容区纵向撑满：提交按钮才会落在抽屉底部而不是跟着表单高度浮在中间 */
+mdui-dialog::part(body) { overflow: auto; display: flex; flex-direction: column; }
+mdui-dialog form { display: flex; flex-direction: column; flex: 1; }
+
+/* 抽屉底部的操作条：始终贴在面板底部，字段再多也不用滚到底找保存 */
+.drawer-actions {
+  margin-top: auto;   /* 撑到抽屉底部 */
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding: var(--space-4) 0 0;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+}
+
+/* 表单在抽屉里不要额外留白（面板自己已经有 padding） */
+mdui-dialog form .field:last-of-type { margin-bottom: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  mdui-dialog.drawer::part(panel) { animation: none; }
+}
+
+
+/* ==========================================================================
+   页面切换：View Transition
+   --------------------------------------------------------------------------
+   跨文档过渡（Chrome 126+ 的 @view-transition），不支持的浏览器直接瞬切，
+   不影响功能。侧栏与页头做同名 morph，其余淡入淡出，避免整页闪白。
+   ========================================================================== */
+
+@view-transition { navigation: auto; }
+
+.side { view-transition-name: sidebar; }
+.pagehead { view-transition-name: pagehead; }
+.panel { view-transition-name: none; }
+
+::view-transition-old(root) { animation: vt-out 120ms ease both; }
+::view-transition-new(root) { animation: vt-in 200ms cubic-bezier(.2, 0, 0, 1) both; }
+
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+}
+
+/* 表单底部操作条（对话框/抽屉内） */
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}

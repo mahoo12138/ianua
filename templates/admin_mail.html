@@ -26,9 +26,5 @@
       <div class="empty">没有邮件记录。触发一次「忘记密码」或「验证邮箱」就会出现。</div>
       {{end}}
     </section>
-    <p class="hint">
-      这里只列出 Kratos courier 队列的最近 20 封。<strong>非 dev 模式下主题与正文会被 Kratos 抹掉</strong>，
-      所以这里显示的是模板用途；正文到 <a href="http://localhost:13012" target="_blank" rel="noopener">Mailpit</a> 里看。
-      当前 SMTP 指向 Mailpit（开发用假邮箱），邮件不会真正外发。
-    </p>
+    <p class="hint">最近 20 封。正文不在队列里，点开 <a href="http://localhost:13012" target="_blank" rel="noopener">Mailpit</a> 看。</p>
 {{template "admin_foot" .}}{{end}}

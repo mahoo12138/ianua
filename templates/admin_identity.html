@@ -1,71 +1,53 @@
 {{define "admin_identity.html"}}{{template "admin_head" .}}
     {{if .Ident}}
     <div class="row" style="margin-bottom:var(--space-5)">
+      {{if .IdentIsOwner}}<span class="tag">站点所有者</span>
+      {{else if .IdentIsAdmin}}<span class="tag plain">白名单管理员</span>{{end}}
+      {{if eq .Ident.State "active"}}<span class="tag plain">启用</span>{{else}}<span class="tag off">停用</span>{{end}}
+      <span style="flex:1"></span>
+      <mdui-button variant="filled" data-open="edit-identity">编辑资料</mdui-button>
       {{if eq .Ident.State "active"}}
-        {{if .IdentIsOwner}}
-        <span class="tag">站点所有者 · 不可停用</span>
-        {{else}}
+        {{if not .IdentIsOwner}}
         <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/state">
           {{template "csrf" .}}
           <input type="hidden" name="state" value="inactive">
           <mdui-button variant="outlined" type="submit"
-            data-confirm="停用后该账号无法登录，已签发的会话不会立即失效。可以随时重新启用。"
-            data-confirm-title="停用这个账号？">停用账号</mdui-button>
+            data-confirm="停用后该账号无法登录，已签发的会话不会立即失效。"
+            data-confirm-title="停用这个账号？">停用</mdui-button>
         </form>
         {{end}}
       {{else}}
       <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/state">
         {{template "csrf" .}}
         <input type="hidden" name="state" value="active">
-        <mdui-button variant="filled" type="submit">启用账号</mdui-button>
+        <mdui-button variant="filled" type="submit">启用</mdui-button>
       </form>
       {{end}}
-      <mdui-button variant="text" href="{{.Prefix}}/admin/identities">返回列表</mdui-button>
+      <mdui-button variant="text" href="{{.Prefix}}/admin/identities">返回</mdui-button>
     </div>
 
     <div class="grid2">
       <section class="panel">
-        <div class="panel-h"><h2>基本资料</h2></div>
+        <div class="panel-h"><h2>资料</h2></div>
         <div class="panel-b">
-          <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/traits">
-            {{template "csrf" .}}
-            <div class="field">
-              <mdui-text-field variant="outlined" name="email" type="email" required
-                label="邮箱" value="{{trait .Ident.Traits "email"}}"
-                helper="同时是登录标识；改这里等于改登录账号。"></mdui-text-field>
-            </div>
-            <div class="grid2">
-              <div class="field">
-                <mdui-text-field variant="outlined" name="first" label="名" value="{{namepart .Ident.Traits "first"}}"></mdui-text-field>
-              </div>
-              <div class="field">
-                <mdui-text-field variant="outlined" name="last" label="姓" value="{{namepart .Ident.Traits "last"}}"></mdui-text-field>
-              </div>
-            </div>
-            <div class="field">
-              <mdui-text-field variant="outlined" name="picture" type="url"
-                label="头像链接" placeholder="https://…（可选）" value="{{trait .Ident.Traits "picture"}}"
-                helper="作为 OIDC 的 picture claim 提供给第三方应用。"></mdui-text-field>
-            </div>
-            <mdui-button variant="filled" type="submit">保存资料</mdui-button>
-          </form>
+          <dl class="kv">
+            <dt>邮箱</dt><dd>{{trait .Ident.Traits "email"}}</dd>
+            <dt>姓名</dt>
+            <dd>{{if namepart .Ident.Traits "first"}}{{namepart .Ident.Traits "first"}} {{namepart .Ident.Traits "last"}}{{else}}—{{end}}</dd>
+            <dt>头像</dt>
+            <dd>{{if trait .Ident.Traits "picture"}}<code>{{trait .Ident.Traits "picture"}}</code>{{else}}—{{end}}</dd>
+          </dl>
         </div>
       </section>
 
       <section class="panel">
-        <div class="panel-h"><h2>账号信息</h2></div>
+        <div class="panel-h">
+          <h2>账号</h2>
+          <mdui-button variant="text" data-open="reset-password">重置密码</mdui-button>
+        </div>
         <div class="panel-b">
           <dl class="kv">
             <dt>身份 ID</dt><dd><code>{{.Ident.ID}}</code></dd>
-            <dt>状态</dt>
-            <dd>{{if eq .Ident.State "active"}}<span class="tag">启用</span>{{else}}<span class="tag off">停用</span>{{end}}</dd>
-            <dt>站点角色</dt>
-            <dd>
-              {{if .IdentIsOwner}}<span class="tag">站点所有者</span>
-              {{else if .IdentIsAdmin}}<span class="tag plain">白名单管理员</span>
-              {{else}}<span class="tag plain">普通用户</span>{{end}}
-            </dd>
-            <dt>Schema</dt><dd>{{.Ident.SchemaID}}</dd>
             <dt>创建</dt><dd>{{fmtTime .Ident.CreatedAt}}</dd>
             <dt>更新</dt><dd>{{fmtTime .Ident.UpdatedAt}}</dd>
             <dt>登录凭据</dt>
@@ -74,11 +56,7 @@
               {{if not .Ident.Credentials}}<span class="tag plain">无</span>{{end}}
             </dd>
             <dt>地址</dt>
-            <dd>
-              {{range .Ident.VerifiableAddresses}}
-                {{.Value}} <span class="tag plain">{{addrStatus .Status}}</span><br>
-              {{else}}—{{end}}
-            </dd>
+            <dd>{{range .Ident.VerifiableAddresses}}{{.Value}} <span class="tag plain">{{addrStatus .Status}}</span><br>{{else}}—{{end}}</dd>
           </dl>
         </div>
       </section>
@@ -86,21 +64,20 @@
 
     <section class="panel">
       <div class="panel-h">
-        <h2>活跃会话（{{len .Sessions}}）</h2>
+        <h2>会话</h2>
         {{if .Sessions}}
         <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/sessions/revoke-all">
           {{template "csrf" .}}
           <mdui-button variant="text" type="submit"
-            data-confirm="该用户在所有应用上的登录都会立即失效，需要重新登录。"
-            data-confirm-title="注销全部会话？"
-            data-confirm-ok="全部注销">全部注销</mdui-button>
+            data-confirm="该用户在所有应用上的登录都会立即失效。"
+            data-confirm-title="注销全部会话？" data-confirm-ok="全部注销">全部注销</mdui-button>
         </form>
         {{end}}
       </div>
       {{if .Sessions}}
       <div class="scroll">
         <table class="tbl">
-          <thead><tr><th>会话</th><th>签发</th><th>过期</th><th>AAL</th><th style="text-align:right">操作</th></tr></thead>
+          <thead><tr><th>会话</th><th>签发</th><th>过期</th><th>AAL</th><th class="actions">操作</th></tr></thead>
           <tbody>
           {{range .Sessions}}
             <tr>
@@ -121,75 +98,90 @@
         </table>
       </div>
       {{else}}
-      <div class="empty">当前没有会话</div>
+      <div class="empty">没有活跃会话</div>
       {{end}}
     </section>
 
     <div class="grid2">
-      <section class="panel">
-        <div class="panel-h"><h2>重置密码</h2></div>
+      <section class="panel" {{if .IdentIsOwner}}style="grid-column:1/-1"{{end}}>
+        <div class="panel-h"><h2>站点所有权</h2></div>
         <div class="panel-b">
-          <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/password">
+          {{if .IdentIsOwner}}
+          <p class="hint">这是站点所有者，不能删除或停用。换代请先把所有权转给别的账号。</p>
+          {{else}}
+          <p class="hint" style="margin-bottom:var(--space-3)">当前所有者：{{.OwnerEmail}}</p>
+          <form method="post" action="{{.Prefix}}/admin/owner">
             {{template "csrf" .}}
-            <div class="field">
-              <mdui-text-field variant="outlined" name="password" type="password" toggle-password
-                minlength="8" autocomplete="new-password" required
-                label="新密码" helper="至少 8 位。保存后该账号已有的会话会被全部注销。"></mdui-text-field>
-            </div>
-            <mdui-button variant="filled" type="submit">设置新密码</mdui-button>
+            <input type="hidden" name="identity_id" value="{{.Ident.ID}}">
+            <mdui-button variant="outlined" type="submit"
+              data-confirm="转移后你若不是白名单管理员，会立即失去后台入口。"
+              data-confirm-title="把站点所有权交给这个账号？"
+              data-confirm-ok="转移">设为所有者</mdui-button>
           </form>
+          {{end}}
         </div>
       </section>
 
       {{if not .IdentIsOwner}}
       <section class="panel">
-        <div class="panel-h"><h2>站点所有者</h2></div>
-        <div class="panel-b">
-          <p class="hint" style="margin-bottom:var(--space-3)">
-            把站点所有权转给这个账号。当前所有者是 <b>{{.OwnerEmail}}</b>；转移后你若不是白名单管理员，会立即失去后台入口。
-            所有者不需要改 <code>ADMIN_EMAILS</code>，也不需要重启容器。
-          </p>
-          <form method="post" action="{{.Prefix}}/admin/owner">
-            {{template "csrf" .}}
-            <input type="hidden" name="identity_id" value="{{.Ident.ID}}">
-            <mdui-button variant="outlined" type="submit"
-              data-confirm="当前所有者 {{.OwnerEmail}} 会变成普通管理员（除非在 ADMIN_EMAILS 里），这个账号接管站点。"
-              data-confirm-title="转移站点所有权？"
-              data-confirm-ok="转移">设为站点所有者</mdui-button>
-          </form>
-        </div>
-      </section>
-      {{end}}
-
-      {{if .IdentIsOwner}}
-      <section class="panel">
         <div class="panel-h"><h2>删除账号</h2></div>
         <div class="panel-b">
-          <p class="hint">这是站点所有者账号，删除或停用会让后台无人可进，所以这里不提供入口。确实要移除它，先把上面的所有权转给另一个账号。</p>
-        </div>
-      </section>
-      {{else}}
-      <section class="panel danger-zone">
-        <div class="panel-h"><h2>删除账号</h2></div>
-        <div class="panel-b">
-          <p class="hint" style="margin-bottom:var(--space-3)">
-            身份、凭据与全部会话立即清除，无法恢复。该用户已授权的应用会失去登录能力。
-          </p>
           <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/delete">
             {{template "csrf" .}}
             <mdui-button variant="outlined" type="submit" style="color:var(--color-danger);border-color:var(--color-danger)"
               data-confirm="身份、凭据与全部会话会被立即清除，无法恢复。"
               data-confirm-title="删除 {{trait .Ident.Traits "email"}}？"
-              data-confirm-ok="删除">删除用户</mdui-button>
+              data-confirm-ok="删除">删除账号</mdui-button>
           </form>
         </div>
       </section>
       {{end}}
     </div>
 
-    <details style="margin-top:var(--space-5)">
-      <summary style="cursor:pointer; font-size:var(--text-xs); color:var(--color-muted)">原始 traits（调试用）</summary>
+    <details style="margin-top:var(--space-4)">
+      <summary style="cursor:pointer; font-size:var(--text-xs); color:var(--color-muted)">原始 traits</summary>
       <pre class="pre" style="margin-top:var(--space-3)">{{json .Ident.Traits}}</pre>
     </details>
+
+    <mdui-dialog id="edit-identity" headline="编辑资料">
+      <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/traits">
+        {{template "csrf" .}}
+        <div class="field">
+          <mdui-text-field variant="outlined" name="email" type="email" required
+            label="邮箱" value="{{trait .Ident.Traits "email"}}"></mdui-text-field>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <mdui-text-field variant="outlined" name="first" label="名" value="{{namepart .Ident.Traits "first"}}"></mdui-text-field>
+          </div>
+          <div class="field">
+            <mdui-text-field variant="outlined" name="last" label="姓" value="{{namepart .Ident.Traits "last"}}"></mdui-text-field>
+          </div>
+        </div>
+        <div class="field">
+          <mdui-text-field variant="outlined" name="picture" type="url" label="头像链接"
+            placeholder="https://…" value="{{trait .Ident.Traits "picture"}}"></mdui-text-field>
+        </div>
+        <div class="form-actions">
+          <mdui-button variant="text" type="button" data-close="edit-identity">取消</mdui-button>
+          <mdui-button variant="filled" type="submit">保存</mdui-button>
+        </div>
+      </form>
+    </mdui-dialog>
+
+    <mdui-dialog id="reset-password" headline="重置密码">
+      <form method="post" action="{{.Prefix}}/admin/identities/{{.Ident.ID}}/password">
+        {{template "csrf" .}}
+        <div class="field">
+          <mdui-text-field variant="outlined" name="password" type="password" toggle-password
+            minlength="8" autocomplete="new-password" required label="新密码"></mdui-text-field>
+        </div>
+        <p class="hint">保存后该账号已有的会话会被全部注销。</p>
+        <div class="form-actions">
+          <mdui-button variant="text" type="button" data-close="reset-password">取消</mdui-button>
+          <mdui-button variant="filled" type="submit">设置新密码</mdui-button>
+        </div>
+      </form>
+    </mdui-dialog>
     {{end}}
 {{template "admin_foot" .}}{{end}}

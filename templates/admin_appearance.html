@@ -5,7 +5,7 @@
         <span class="tag plain">当前默认：{{themeLabel .DefaultTheme}}</span>
       </div>
       <div class="panel-b">
-        <p class="hint" style="margin:0 0 var(--space-4)">主题作用于登录、注册、找回、验证、授权同意、账户中心等门户页面，切换即时生效。点「预览」在新标签打开登录页（预览不改变默认值）。</p>
+        <p class="hint" style="margin:0 0 var(--space-4)">作用于门户的登录、注册、找回、验证、授权与账户页；预览不改变默认值。</p>
         <div class="themes">
           {{range .Themes}}
           <div class="theme{{if eq .Name $.DefaultTheme}} on{{end}}">
@@ -31,7 +31,7 @@
     <section class="panel">
       <div class="panel-h"><h2>按应用覆盖</h2></div>
       <div class="panel-b">
-        <p class="hint" style="margin:0 0 var(--space-4)">应用通过 SSO 跳转登录/授权时使用这里绑定的主题；未绑定的应用跟随全局默认。门户自身登录（直接访问 /login）始终使用默认主题。也可以在编辑应用时设置。</p>
+        <p class="hint" style="margin:0 0 var(--space-4)">未绑定的应用跟随全局默认。</p>
         {{if .Clients}}
         <div class="scroll">
           <table class="tbl">

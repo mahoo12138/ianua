@@ -328,13 +328,16 @@ func adminIdentities(w http.ResponseWriter, r *http.Request, s *Session) {
 		d.ErrMsg = err.Error()
 	}
 	d.Identities = ids
+	if r.URL.Query().Get("new") != "" {
+		d.OpenPanel = "new-identity"
+	}
 	render(w, "admin_identities.html", d)
 }
 
+// adminIdentityNew 不再单独成页：回到列表并打开「新建用户」对话框。
+// 表单短，用对话框比跳页更符合管理后台的操作节奏。
 func adminIdentityNew(w http.ResponseWriter, r *http.Request, s *Session) {
-	d := adminPage(w, r, s, "identities", "新建用户")
-	d.Subtitle = "直接写入 Kratos 身份库，可同时设置初始密码"
-	render(w, "admin_identity_new.html", d)
+	http.Redirect(w, r, flash(basePath+"/admin/identities", "new", "1"), http.StatusSeeOther)
 }
 
 func adminIdentityCreate(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -345,11 +348,11 @@ func adminIdentityCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 	pw := r.PostFormValue("password")
 
 	if email == "" || !strings.Contains(email, "@") {
-		http.Redirect(w, r, flash(basePath+"/admin/identities/new", "err", "邮箱格式不对"), http.StatusSeeOther)
+		http.Redirect(w, r, basePath+"/admin/identities?new=1&err="+url.QueryEscape("邮箱格式不对"), http.StatusSeeOther)
 		return
 	}
 	if pw != "" && len(pw) < 8 {
-		http.Redirect(w, r, flash(basePath+"/admin/identities/new", "err", "密码至少 8 位"), http.StatusSeeOther)
+		http.Redirect(w, r, basePath+"/admin/identities?new=1&err="+url.QueryEscape("密码至少 8 位"), http.StatusSeeOther)
 		return
 	}
 
@@ -373,7 +376,7 @@ func adminIdentityCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 			err = kratosErrFrom(res)
 		}
 		log.Printf("create identity: %v", err)
-		http.Redirect(w, r, flash(basePath+"/admin/identities/new", "err", "创建失败："+err.Error()), http.StatusSeeOther)
+		http.Redirect(w, r, basePath+"/admin/identities?new=1&err="+url.QueryEscape("创建失败："+err.Error()), http.StatusSeeOther)
 		return
 	}
 	var id adminIdentity
@@ -644,12 +647,7 @@ func adminClients(w http.ResponseWriter, r *http.Request, s *Session) {
 		d.ErrMsg = err.Error()
 	}
 	d.Clients = cs
-	render(w, "admin_clients.html", d)
-}
-
-func adminClientNew(w http.ResponseWriter, r *http.Request, s *Session) {
-	d := adminPage(w, r, s, "clients", "接入新应用")
-	d.Subtitle = "创建一个 OIDC 客户端，把回调地址填成应用侧的 callback"
+	// 列表页内嵌的「接入新应用」抽屉需要一份空白客户端做默认值
 	d.Client = &oidcClient{
 		Scope:                   "openid profile email",
 		GrantTypes:              []string{"authorization_code", "refresh_token"},
@@ -657,7 +655,16 @@ func adminClientNew(w http.ResponseWriter, r *http.Request, s *Session) {
 		TokenEndpointAuthMethod: "client_secret_basic",
 	}
 	d.Themes = themeList()
-	render(w, "admin_client_form.html", d)
+	if r.URL.Query().Get("new") != "" {
+		d.OpenPanel = "new-client"
+	}
+	render(w, "admin_clients.html", d)
+}
+
+// adminClientNew 回到列表并打开「接入新应用」抽屉：字段较多，用侧边面板
+// 而不是居中对话框，避免小屏上把内容压成一条缝。
+func adminClientNew(w http.ResponseWriter, r *http.Request, s *Session) {
+	http.Redirect(w, r, flash(basePath+"/admin/clients", "new", "1"), http.StatusSeeOther)
 }
 
 func adminClientEdit(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -730,15 +737,14 @@ func clientBody(r *http.Request, withID string) map[string]any {
 }
 
 func adminClientCreate(w http.ResponseWriter, r *http.Request, s *Session) {
-	d := adminPage(w, r, s, "clients", "接入新应用")
+	// 新建表单在列表页的抽屉里，失败时报错回列表并保持抽屉打开
+	fail := func(msg string) {
+		http.Redirect(w, r, basePath+"/admin/clients?new=1&err="+url.QueryEscape(msg), http.StatusSeeOther)
+	}
 	body := clientBody(r, "")
 	uris, _ := body["redirect_uris"].([]string)
 	if len(uris) == 0 {
-		d.ErrMsg = "至少填一个回调地址（Redirect URI）"
-		d.Client = clientFromForm(r)
-		d.ClientTheme = r.PostFormValue("theme")
-		d.Themes = themeList()
-		render(w, "admin_client_form.html", d)
+		fail("至少填一个回调地址")
 		return
 	}
 	res, err := call("POST", hp("/admin/clients"), "", body)
@@ -746,19 +752,15 @@ func adminClientCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 		if err == nil {
 			err = fmt.Errorf("hydra %d: %s", res.code, truncate(string(res.body), 240))
 		}
-		d.ErrMsg = "创建失败：" + err.Error()
-		d.Client = clientFromForm(r)
-		d.ClientTheme = r.PostFormValue("theme")
-		d.Themes = themeList()
-		render(w, "admin_client_form.html", d)
+		fail("创建失败：" + err.Error())
 		return
 	}
 	var c oidcClient
 	if err := res.decode(&c); err != nil {
-		d.ErrMsg = err.Error()
-		render(w, "admin_client_form.html", d)
+		fail(err.Error())
 		return
 	}
+	d := adminPage(w, r, s, "clients", "应用")
 	if terr := setClientTheme(c.ClientID, r.PostFormValue("theme")); terr != nil {
 		log.Printf("save client theme %s: %v", c.ClientID, terr)
 	}

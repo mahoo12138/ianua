@@ -1,226 +1,160 @@
-{{define "admin_client_form.html"}}{{template "admin_head" .}}
-    {{if not .Client.ClientID}}
-    <section class="panel">
-      <div class="panel-h"><h2>顺序：先去对方应用看一眼，再回来填</h2></div>
-      <div class="panel-b">
-        <ol class="steps">
-          <li>打开要接入的应用的设置页，找到 <b>OIDC / 单点登录 / SSO</b> 那一块。它会把要填的字段列出来，并且给出<b>它自己的回调地址</b>。</li>
-          <li>把那个回调地址抄过来，填进右边的「回调地址」；授权范围写 <code>openid profile email</code>。</li>
-          <li>创建成功后，本页会变成一张对照表，逐项列出 Issuer / Client ID / Client Secret / Scope，照着复制回对方应用就配完了。</li>
-        </ol>
-        <p class="hint">回调地址由对方应用决定，不是我们定的。它一般叫 <b>Callback URL</b> / <b>Redirect URI</b>，形态像
-          <code>https://应用域名/auth/callback</code>、<code>/oauth2/callback</code>、<code>/api/oidc/callback</code>、
-          <code>/login/generic_oauth</code>。找不到就翻它的文档里「OIDC」那节。</p>
-      </div>
-    </section>
-    {{end}}
+{{define "client_form_fields"}}
+    <div class="field">
+      <mdui-text-field variant="outlined" name="client_name" required
+        label="应用名称" placeholder="例如 Beszel 监控" value="{{.Client.ClientName}}"></mdui-text-field>
+    </div>
+    <div class="field">
+      <mdui-text-field variant="outlined" name="redirect_uris" rows="3" required
+        label="回调地址" placeholder="https://beszel.example.com/api/oidc/callback"
+        value="{{range $i, $u := .Client.RedirectURIs}}{{if $i}}&#10;{{end}}{{$u}}{{end}}"
+        helper="每行一个，与应用侧给出的 callback 完全一致"></mdui-text-field>
+    </div>
+    <div class="field">
+      <mdui-text-field variant="outlined" name="post_logout_redirect_uris" rows="2"
+        label="登出后回跳" placeholder="https://beszel.example.com/"
+        value="{{range $i, $u := .Client.PostLogoutRedirectURIs}}{{if $i}}&#10;{{end}}{{$u}}{{end}}"></mdui-text-field>
+    </div>
+    <div class="field">
+      <mdui-text-field variant="outlined" name="scope"
+        label="授权范围" placeholder="openid profile email" value="{{.Client.Scope}}"></mdui-text-field>
+    </div>
 
-    {{if .Client.ClientID}}
+    <div class="field">
+      <span class="label">授权类型</span>
+      <mdui-checkbox checked disabled>authorization_code</mdui-checkbox>
+      <mdui-checkbox name="grant_refresh_token" value="1" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}>refresh_token</mdui-checkbox>
+      <mdui-checkbox name="grant_client_credentials" value="1" {{if has .Client.GrantTypes "client_credentials"}}checked{{end}}>client_credentials</mdui-checkbox>
+    </div>
+
+    <div class="field">
+      <mdui-select name="auth_method" variant="outlined" label="客户端认证方式"
+        value="{{if .Client.TokenEndpointAuthMethod}}{{.Client.TokenEndpointAuthMethod}}{{else}}client_secret_basic{{end}}">
+        <mdui-menu-item value="client_secret_basic">client_secret_basic（Basic 头）</mdui-menu-item>
+        <mdui-menu-item value="client_secret_post">client_secret_post（请求体）</mdui-menu-item>
+        <mdui-menu-item value="none">none（公共客户端 + PKCE）</mdui-menu-item>
+      </mdui-select>
+    </div>
+
+    <div class="field">
+      <mdui-select name="theme" variant="outlined" label="登录页主题" value="{{.ClientTheme}}">
+        <mdui-menu-item value="">跟随全局默认</mdui-menu-item>
+        {{range .Themes}}<mdui-menu-item value="{{.Name}}">{{.Label}}</mdui-menu-item>{{end}}
+      </mdui-select>
+    </div>
+
+    <div class="field">
+      <mdui-checkbox name="skip_consent" value="1" {{if .Client.SkipConsent}}checked{{end}}>跳过授权同意页</mdui-checkbox>
+    </div>
+{{end}}
+
+{{define "admin_client_form.html"}}{{template "admin_head" .}}
+    <div class="row" style="margin-bottom:var(--space-5)">
+      <span class="tag mono">{{short .Client.ClientID}}</span>
+      {{if eq .Client.TokenEndpointAuthMethod "none"}}
+      <span class="tag plain">公共 + PKCE</span>
+      {{else if eq .Client.TokenEndpointAuthMethod "client_secret_post"}}
+      <span class="tag plain">机密 · post</span>
+      {{else}}
+      <span class="tag plain">机密 · basic</span>
+      {{end}}
+      <span style="flex:1"></span>
+      <mdui-button variant="filled" data-open="edit-client">编辑设置</mdui-button>
+      <mdui-button variant="text" href="{{.Prefix}}/admin/clients">返回</mdui-button>
+    </div>
+
     <section class="panel">
-      <div class="panel-h">
-        <h2>复制到对方应用</h2>
-        <span class="tag plain">逐项对照，复制粘贴即可</span>
-      </div>
+      <div class="panel-h"><h2>复制到对方应用</h2></div>
       <div class="panel-b" style="padding:0">
         <table class="tbl copy-tbl">
-          <thead>
-            <tr><th>对方应用的字段</th><th>填这个</th><th style="width:88px"></th></tr>
-          </thead>
           <tbody>
             <tr>
-              <td>
-                <div class="field-name">Issuer</div>
-                <div class="field-alias">颁发者 / Provider URL / 发现地址</div>
-              </td>
+              <td><div class="field-name">Issuer</div></td>
               <td>
                 <span class="val">{{.Issuer}}</span>
-                {{if ne .Issuer .SiteBase}}
-                <p class="hint" style="color:var(--color-brand)"><b>注意不是 {{.SiteBase}}</b>。本门户把「你登录的界面」和「OIDC 协议端点」分在两个域：界面在 <code>{{.SiteBase}}</code>，协议在 <code>{{.Issuer}}</code>。填成界面那个域，点登录会直接 404——<code>/oauth2/auth</code> 不存在于界面域。</p>
-                {{else}}
-                <p class="hint">支持 Discovery 的应用只填这一项，授权/Token/UserInfo 端点会自动拉取。<b>以这里的值为准</b>，不要拿后台地址自己拼。</p>
-                {{end}}
+                {{if ne .Issuer .SiteBase}}<p class="hint">协议域，不是 {{.SiteBase}}</p>{{end}}
               </td>
-              <td><mdui-button variant="text" type="button" data-copy="{{.Issuer}}">复制</mdui-button></td>
+              <td class="actions"><mdui-button variant="text" type="button" data-copy="{{.Issuer}}">复制</mdui-button></td>
             </tr>
             <tr>
-              <td>
-                <div class="field-name">Client ID</div>
-                <div class="field-alias">客户端 ID / 应用 ID</div>
-              </td>
+              <td><div class="field-name">Client ID</div></td>
               <td><span class="val">{{.Client.ClientID}}</span></td>
-              <td><mdui-button variant="text" type="button" data-copy="{{.Client.ClientID}}">复制</mdui-button></td>
+              <td class="actions"><mdui-button variant="text" type="button" data-copy="{{.Client.ClientID}}">复制</mdui-button></td>
             </tr>
             <tr>
-              <td>
-                <div class="field-name">Client Secret</div>
-                <div class="field-alias">客户端密钥 / 密码</div>
-              </td>
+              <td><div class="field-name">Client Secret</div></td>
               {{if .Secret}}
-              <td>
-                <div class="secret" style="margin:0">{{.Secret}}</div>
-                <p class="hint">密钥用 bcrypt 存在 Hydra 里，取不回原文，所以<b>只在刚创建或刚重置时显示这一次</b>。现在不复制，关掉页面就得重置。</p>
-              </td>
-              <td><mdui-button variant="text" type="button" data-copy="{{.Secret}}">复制</mdui-button></td>
+              <td><div class="secret" style="margin:0">{{.Secret}}</div><p class="hint">只显示这一次</p></td>
+              <td class="actions"><mdui-button variant="text" type="button" data-copy="{{.Secret}}">复制</mdui-button></td>
               {{else}}
-              <td>
-                <span class="tag plain">已保存，不可查看</span>
-                <p class="hint">不是丢了，是 Hydra 只存哈希、没法还原。对方应用里那份能用就行；真要重新拿一份，点右下表单的「重置密钥」，旧密钥立即失效。</p>
-              </td>
-              <td></td>
+              <td><span class="tag plain">已保存，不可查看</span></td>
+              <td class="actions"><mdui-button variant="text" data-open="edit-client">重置</mdui-button></td>
               {{end}}
             </tr>
             <tr>
-              <td>
-                <div class="field-name">Scope</div>
-                <div class="field-alias">授权范围 / Scopes</div>
-              </td>
-              <td>
-                <span class="val">{{if .Client.Scope}}{{.Client.Scope}}{{else}}openid profile email{{end}}</span>
-                <p class="hint">要让它能长期免登（离线访问）就再加 <code>offline_access</code>，同时在本页表单里勾上 refresh_token。</p>
-              </td>
-              <td><mdui-button variant="text" type="button" data-copy="{{if .Client.Scope}}{{.Client.Scope}}{{else}}openid profile email{{end}}">复制</mdui-button></td>
+              <td><div class="field-name">Scope</div></td>
+              <td><span class="val">{{if .Client.Scope}}{{.Client.Scope}}{{else}}openid profile email{{end}}</span></td>
+              <td class="actions"><mdui-button variant="text" type="button" data-copy="{{if .Client.Scope}}{{.Client.Scope}}{{else}}openid profile email{{end}}">复制</mdui-button></td>
             </tr>
             <tr>
-              <td>
-                <div class="field-name">Redirect URI</div>
-                <div class="field-alias">只有对方要求填时才用</div>
-              </td>
-              <td>
-                <span class="val">{{range $i, $u := .Client.RedirectURIs}}{{if $i}}<br>{{end}}{{$u}}{{end}}</span>
-                <p class="hint">这个值是从对方应用抄过来的，两边必须<b>逐字符一致</b>，多一个结尾斜杠都会报 <code>redirect_uri mismatch</code>。</p>
-              </td>
-              <td></td>
-            </tr>
-            <tr>
-              <td>
-                <div class="field-name">字段映射</div>
-                <div class="field-alias">Claim / 属性映射</div>
-              </td>
-              <td>
-                <details>
-                  <summary>对方要求填 claim 名时展开</summary>
-                  <dl class="kv" style="grid-template-columns:104px 1fr">
-                    <dt>标识符</dt><dd><code>sub</code></dd>
-                    <dt>显示名称</dt><dd><code>name</code></dd>
-                    <dt>邮箱</dt><dd><code>email</code></dd>
-                    <dt>头像</dt><dd><code>picture</code></dd>
-                    <dt>用户名</dt><dd><code>preferred_username</code></dd>
-                  </dl>
-                  <p class="hint">填的是 claim 名，不是值。标识符用 <code>sub</code> 最稳——它跟着账号走；换成邮箱的话，哪天改邮箱账号就断了。</p>
-                </details>
-              </td>
+              <td><div class="field-name">回调地址</div></td>
+              <td><span class="val">{{range $i, $u := .Client.RedirectURIs}}{{if $i}}<br>{{end}}{{$u}}{{end}}</span></td>
               <td></td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
-    {{end}}
 
-    <div class="grid2">
-      <section class="panel">
-        <div class="panel-h"><h2>{{if .Client.ClientID}}应用设置{{else}}新建应用{{end}}</h2></div>
-        <div class="panel-b">
-          <form method="post" action="{{.Prefix}}/admin/clients{{if .Client.ClientID}}/{{.Client.ClientID}}{{end}}">
-            {{template "csrf" .}}
-            <div class="field">
-              <mdui-text-field variant="outlined" name="client_name" required
-                label="应用名称" placeholder="例如 Beszel 监控" value="{{.Client.ClientName}}"
-                helper="登录/授权页会显示这个名字，写给用户看。"></mdui-text-field>
-            </div>
-            <div class="field">
-              <mdui-text-field variant="outlined" name="redirect_uris" rows="3" required
-                label="回调地址（Redirect URI）"
-                placeholder="https://beszel.mahoo12138.cn/api/oidc/callback"
-                value="{{range $i, $u := .Client.RedirectURIs}}{{if $i}}&#10;{{end}}{{$u}}{{end}}"
-                helper="从对方应用的 OIDC 设置页抄过来，每行一个，必须完全一致（含协议与路径）。"></mdui-text-field>
-            </div>
-            <div class="field">
-              <mdui-text-field variant="outlined" name="post_logout_redirect_uris" rows="2"
-                label="登出后回跳（可选）"
-                placeholder="https://beszel.mahoo12138.cn/"
-                value="{{range $i, $u := .Client.PostLogoutRedirectURIs}}{{if $i}}&#10;{{end}}{{$u}}{{end}}"></mdui-text-field>
-            </div>
-            <div class="field">
-              <mdui-text-field variant="outlined" name="scope"
-                label="授权范围（Scope）" placeholder="openid profile email" value="{{.Client.Scope}}"
-                helper="空格或逗号分隔，openid 必须有，否则不是 OIDC。"></mdui-text-field>
-            </div>
-
-            <div class="field">
-              <span class="label">授权类型</span>
-              <mdui-checkbox checked disabled>authorization_code（授权码，必选）</mdui-checkbox>
-              <mdui-checkbox name="grant_refresh_token" value="1" {{if has .Client.GrantTypes "refresh_token"}}checked{{end}}>refresh_token（离线访问）</mdui-checkbox>
-              <mdui-checkbox name="grant_client_credentials" value="1" {{if has .Client.GrantTypes "client_credentials"}}checked{{end}}>client_credentials（机器对机器）</mdui-checkbox>
-            </div>
-
-            <div class="field">
-              <mdui-select name="auth_method" variant="outlined" label="客户端认证方式"
-                value="{{if .Client.TokenEndpointAuthMethod}}{{.Client.TokenEndpointAuthMethod}}{{else}}client_secret_basic{{end}}">
-                <mdui-menu-item value="client_secret_basic">client_secret_basic — 密钥放 HTTP Basic 头（OIDC 默认）</mdui-menu-item>
-                <mdui-menu-item value="client_secret_post">client_secret_post — 密钥放请求体（memos 等 Go 应用常用）</mdui-menu-item>
-                <mdui-menu-item value="none">none — 公共客户端，无密钥，走 PKCE</mdui-menu-item>
-              </mdui-select>
-              <p class="hint">授权页能打开、点完授权却报 <code>invalid_client … supports 'client_secret_basic', but 'client_secret_post' was requested</code>，就是这里选错了：换成对方要的那个再保存。</p>
-            </div>
-
-            <div class="field">
-              <span class="label">其它</span>
-              <mdui-checkbox name="skip_consent" value="1" {{if .Client.SkipConsent}}checked{{end}}>跳过授权同意页（仅限完全信任的自建服务）</mdui-checkbox>
-            </div>
-
-            <div class="field">
-              <mdui-select name="theme" variant="outlined" label="登录页主题" value="{{.ClientTheme}}">
-                <mdui-menu-item value="">跟随全局默认</mdui-menu-item>
-                {{range .Themes}}<mdui-menu-item value="{{.Name}}">{{.Label}}</mdui-menu-item>{{end}}
-              </mdui-select>
-              <p class="hint">该应用发起的登录与授权页将使用这套主题；留空则跟随「外观」里的全局默认。</p>
-            </div>
-
-            <div class="row">
-              <mdui-button variant="filled" type="submit">{{if .Client.ClientID}}保存修改{{else}}创建应用{{end}}</mdui-button>
-              {{if and .Client.ClientID (ne .Client.TokenEndpointAuthMethod "none")}}
-              <mdui-button variant="outlined" type="submit" name="action" value="reset_secret"
-                data-confirm="旧密钥立即失效，该应用会登录失败，直到你把新密钥填进去。新密钥只显示一次。"
-                data-confirm-title="重置密钥？"
-                data-confirm-ok="重置">重置密钥</mdui-button>
-              {{end}}
-              <mdui-button variant="text" href="{{.Prefix}}/admin/clients">返回列表</mdui-button>
-            </div>
-          </form>
-        </div>
-      </section>
-
-      <div>
-        <section class="panel">
-          <div class="panel-h"><h2>手动填端点时</h2></div>
-          <div class="panel-b">
-            <dl class="kv" style="grid-template-columns:1fr">
-              <div><dt style="margin-bottom:var(--space-1)">授权端点 Authorization</dt><dd><code>{{.Issuer}}/oauth2/auth</code></dd></div>
-              <div><dt style="margin-bottom:var(--space-1)">Token 端点</dt><dd><code>{{.Issuer}}/oauth2/token</code></dd></div>
-              <div><dt style="margin-bottom:var(--space-1)">UserInfo</dt><dd><code>{{.Issuer}}/userinfo</code></dd></div>
-              <div><dt style="margin-bottom:var(--space-1)">登出 Logout</dt><dd><code>{{.Issuer}}/oauth2/sessions/logout</code></dd></div>
-              <div><dt style="margin-bottom:var(--space-1)">Discovery</dt><dd><code>{{.Issuer}}/.well-known/openid-configuration</code></dd></div>
-            </dl>
-            <p class="hint">只有不支持 Discovery 的老应用才需要逐个填；正常情况填 Issuer 就够了。</p>
-          </div>
-        </section>
-
-        {{if .Client.ClientID}}
-        <section class="panel danger-zone">
-          <div class="panel-h"><h2>删除应用</h2></div>
-          <div class="panel-b">
-            <p class="hint" style="margin-bottom:var(--space-3)">删除后该应用立刻无法登录，已签发的 token 在过期前仍然有效。</p>
-            <form method="post" action="{{.Prefix}}/admin/clients/{{.Client.ClientID}}/delete">
-              {{template "csrf" .}}
-              <mdui-button variant="outlined" type="submit" style="color:var(--color-danger);border-color:var(--color-danger)"
-                data-confirm="删除后该应用立刻无法登录，已签发的 token 在过期前仍然有效。"
-                data-confirm-title="删除客户端 {{.Client.ClientID}}？"
-                data-confirm-ok="删除">删除客户端</mdui-button>
-            </form>
-          </div>
-        </section>
-        {{end}}
+    <section class="panel">
+      <div class="panel-h"><h2>端点</h2></div>
+      <div class="panel-b">
+        <dl class="kv" style="grid-template-columns:1fr">
+          <div><dt>Discovery</dt><dd><code>{{.Issuer}}/.well-known/openid-configuration</code></dd></div>
+          <div><dt>授权</dt><dd><code>{{.Issuer}}/oauth2/auth</code></dd></div>
+          <div><dt>Token</dt><dd><code>{{.Issuer}}/oauth2/token</code></dd></div>
+          <div><dt>UserInfo</dt><dd><code>{{.Issuer}}/userinfo</code></dd></div>
+          <div><dt>登出</dt><dd><code>{{.Issuer}}/oauth2/sessions/logout</code></dd></div>
+        </dl>
       </div>
-    </div>
+    </section>
+
+    <details class="panel" style="padding:var(--panel-pad)">
+      <summary style="cursor:pointer; font-size:var(--text-sm); color:var(--color-fg-2)">字段映射（对方要求填 claim 名时用）</summary>
+      <dl class="kv" style="grid-template-columns:120px 1fr; margin-top:var(--space-4)">
+        <dt>标识符</dt><dd><code>sub</code></dd>
+        <dt>显示名称</dt><dd><code>name</code></dd>
+        <dt>邮箱</dt><dd><code>email</code></dd>
+        <dt>头像</dt><dd><code>picture</code></dd>
+        <dt>用户名</dt><dd><code>preferred_username</code></dd>
+      </dl>
+    </details>
+
+    <section class="panel">
+      <div class="panel-h"><h2>删除应用</h2></div>
+      <div class="panel-b">
+        <form method="post" action="{{.Prefix}}/admin/clients/{{.Client.ClientID}}/delete">
+          {{template "csrf" .}}
+          <mdui-button variant="outlined" type="submit" style="color:var(--color-danger);border-color:var(--color-danger)"
+            data-confirm="删除后该应用立刻无法登录，已签发的 token 在过期前仍然有效。"
+            data-confirm-title="删除这个应用？" data-confirm-ok="删除">删除应用</mdui-button>
+        </form>
+      </div>
+    </section>
+
+    <mdui-dialog class="drawer" id="edit-client" headline="应用设置">
+      <form method="post" action="{{.Prefix}}/admin/clients/{{.Client.ClientID}}">
+        {{template "csrf" .}}
+        {{template "client_form_fields" .}}
+        <div class="drawer-actions">
+          {{if ne .Client.TokenEndpointAuthMethod "none"}}
+          <mdui-button variant="text" type="submit" name="action" value="reset_secret"
+            data-confirm="旧密钥立即失效，对方应用会登录失败，直到填入新密钥。"
+            data-confirm-title="重置密钥？" data-confirm-ok="重置">重置密钥</mdui-button>
+          {{end}}
+          <span style="flex:1"></span>
+          <mdui-button variant="text" type="button" data-close="edit-client">取消</mdui-button>
+          <mdui-button variant="filled" type="submit">保存</mdui-button>
+        </div>
+      </form>
+    </mdui-dialog>
 {{template "admin_foot" .}}{{end}}

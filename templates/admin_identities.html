@@ -2,17 +2,17 @@
     <section class="panel">
       <div class="panel-h">
         <form method="get" action="{{.Prefix}}/admin/identities" class="row">
-          <mdui-text-field name="q" value="{{.Query}}" placeholder="按邮箱搜索" variant="outlined" style="width:280px"></mdui-text-field>
-          <mdui-button variant="outlined" type="submit">搜索</mdui-button>
+          <mdui-text-field name="q" value="{{.Query}}" placeholder="搜索邮箱" variant="outlined" style="width:260px"></mdui-text-field>
+          <mdui-button variant="text" type="submit">搜索</mdui-button>
           {{if .Query}}<mdui-button variant="text" href="{{.Prefix}}/admin/identities">清除</mdui-button>{{end}}
         </form>
-        <mdui-button variant="filled" href="{{.Prefix}}/admin/identities/new">新建用户</mdui-button>
+        <mdui-button variant="filled" data-open="new-identity">新建用户</mdui-button>
       </div>
       {{if .Identities}}
       <div class="scroll">
         <table class="tbl">
           <thead>
-            <tr><th>用户</th><th>ID</th><th>状态</th><th>登录方式</th><th>创建时间</th></tr>
+            <tr><th>用户</th><th>状态</th><th>登录方式</th><th>创建时间</th></tr>
           </thead>
           <tbody>
           {{range .Identities}}
@@ -21,11 +21,10 @@
                 <a class="em" href="{{$.Prefix}}/admin/identities/{{.ID}}">{{trait .Traits "email"}}</a>
                 <div class="nm">{{displayName .Traits}}</div>
               </td>
-              <td class="id">{{short .ID}}</td>
               <td>{{if eq .State "active"}}<span class="tag">启用</span>{{else}}<span class="tag off">停用</span>{{end}}</td>
               <td>
                 {{range $k, $v := .Credentials}}<span class="tag mono">{{$k}}</span> {{end}}
-                {{if not .Credentials}}<span class="tag plain">无凭据</span>{{end}}
+                {{if not .Credentials}}<span class="tag plain">无</span>{{end}}
               </td>
               <td class="id">{{fmtTime .CreatedAt}}</td>
             </tr>
@@ -34,8 +33,37 @@
         </table>
       </div>
       {{else}}
-      <div class="empty">{{if .Query}}没有匹配「{{.Query}}」的用户{{else}}还没有用户，先建一个{{end}}</div>
+      <div class="empty">{{if .Query}}没有匹配「{{.Query}}」的用户{{else}}还没有用户{{end}}</div>
       {{end}}
     </section>
-    <p class="hint">搜索走 Kratos 的 <code>credentials_identifier</code>，精确匹配登录标识（邮箱），不做模糊匹配。</p>
+
+    <mdui-dialog id="new-identity" headline="新建用户" {{if eq .OpenPanel "new-identity"}}open{{end}}>
+      <form method="post" action="{{.Prefix}}/admin/identities">
+        {{template "csrf" .}}
+        <div class="field">
+          <mdui-text-field variant="outlined" name="email" type="email" required autofocus
+            label="邮箱" placeholder="name@example.com"></mdui-text-field>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <mdui-text-field variant="outlined" name="first" label="名"></mdui-text-field>
+          </div>
+          <div class="field">
+            <mdui-text-field variant="outlined" name="last" label="姓"></mdui-text-field>
+          </div>
+        </div>
+        <div class="field">
+          <mdui-text-field variant="outlined" name="picture" type="url" label="头像链接" placeholder="https://…（可选）"></mdui-text-field>
+        </div>
+        <div class="field">
+          <mdui-text-field variant="outlined" name="password" type="password" toggle-password
+            minlength="8" autocomplete="new-password"
+            label="初始密码" placeholder="留空则不设密码"></mdui-text-field>
+        </div>
+        <div class="form-actions">
+          <mdui-button variant="text" type="button" data-close="new-identity">取消</mdui-button>
+          <mdui-button variant="filled" type="submit">创建</mdui-button>
+        </div>
+      </form>
+    </mdui-dialog>
 {{template "admin_foot" .}}{{end}}

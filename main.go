@@ -142,10 +142,11 @@ type PageData struct {
 	OwnerEmail        string
 	OwnerClaimMode    string // adopt / bootstrap / manual
 	OwnerClaimedAt    string
-	IsOwner           bool // 当前登录者是不是站点所有者
-	SiteUninitialized bool // 站点还没认领，第一个登录者将成为管理员
-	IdentIsOwner      bool // 用户详情页：这个账号是不是站点所有者
-	IdentIsAdmin      bool // 用户详情页：这个账号有没有后台权限（所有者或白名单）
+	OpenPanel         string // 进入页面时自动打开的对话框/抽屉 id（来自 ?new=1）
+	IsOwner           bool   // 当前登录者是不是站点所有者
+	SiteUninitialized bool   // 站点还没认领，第一个登录者将成为管理员
+	IdentIsOwner      bool   // 用户详情页：这个账号是不是站点所有者
+	IdentIsAdmin      bool   // 用户详情页：这个账号有没有后台权限（所有者或白名单）
 }
 
 // ScopeItem 是 consent 页展示的一行授权范围

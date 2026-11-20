@@ -65,6 +65,22 @@ function proceed(el) {
 }
 
 document.addEventListener('click', (event) => {
+  // 打开/关闭对话框与抽屉：按钮只管声明要动哪个 id，不内联脚本
+  const opener = event.target.closest('[data-open]');
+  if (opener) {
+    event.preventDefault();
+    const dlg = document.getElementById(opener.getAttribute('data-open'));
+    if (dlg) dlg.open = true;
+    return;
+  }
+  const closer = event.target.closest('[data-close]');
+  if (closer) {
+    event.preventDefault();
+    const dlg = document.getElementById(closer.getAttribute('data-close'));
+    if (dlg) dlg.open = false;
+    return;
+  }
+
   const copyBtn = event.target.closest('[data-copy]');
   if (copyBtn) {
     event.preventDefault();

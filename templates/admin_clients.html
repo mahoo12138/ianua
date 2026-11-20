@@ -2,11 +2,11 @@
     <section class="panel">
       <div class="panel-h">
         <form method="get" action="{{.Prefix}}/admin/clients" class="row">
-          <mdui-text-field name="q" value="{{.Query}}" placeholder="按应用名搜索" variant="outlined" style="width:280px"></mdui-text-field>
-          <mdui-button variant="outlined" type="submit">搜索</mdui-button>
+          <mdui-text-field name="q" value="{{.Query}}" placeholder="搜索应用" variant="outlined" style="width:260px"></mdui-text-field>
+          <mdui-button variant="text" type="submit">搜索</mdui-button>
           {{if .Query}}<mdui-button variant="text" href="{{.Prefix}}/admin/clients">清除</mdui-button>{{end}}
         </form>
-        <mdui-button variant="filled" href="{{.Prefix}}/admin/clients/new">接入新应用</mdui-button>
+        <mdui-button variant="filled" data-open="new-client">接入新应用</mdui-button>
       </div>
       {{if .Clients}}
       <div class="scroll">
@@ -19,7 +19,7 @@
             <tr>
               <td>
                 <a class="em" href="{{$.Prefix}}/admin/clients/{{.ClientID}}">{{if .ClientName}}{{.ClientName}}{{else}}{{.ClientID}}{{end}}</a>
-                <div class="nm">{{join .Scope}}</div>
+                <div class="nm">{{.Scope}}</div>
               </td>
               <td class="id">{{.ClientID}}</td>
               <td class="id">{{range $i, $u := .RedirectURIs}}{{if $i}}<br>{{end}}{{shortURL $u}}{{end}}</td>
@@ -43,5 +43,15 @@
       <div class="empty">{{if .Query}}没有匹配「{{.Query}}」的应用{{else}}还没有接入应用{{end}}</div>
       {{end}}
     </section>
-    <p class="hint">每个自托管服务对应一个客户端。公共客户端（纯前端/移动端）用 <code>none</code> + PKCE；服务端应用按它自己的实现选 <code>client_secret_basic</code> 或 <code>client_secret_post</code>——选错会在「换 token」那一步报 <code>invalid_client</code>。</p>
+
+    <mdui-dialog class="drawer" id="new-client" headline="接入新应用" {{if eq .OpenPanel "new-client"}}open{{end}}>
+      <form method="post" action="{{.Prefix}}/admin/clients">
+        {{template "csrf" .}}
+        {{template "client_form_fields" .}}
+        <div class="drawer-actions">
+          <mdui-button variant="text" type="button" data-close="new-client">取消</mdui-button>
+          <mdui-button variant="filled" type="submit">创建</mdui-button>
+        </div>
+      </form>
+    </mdui-dialog>
 {{template "admin_foot" .}}{{end}}
