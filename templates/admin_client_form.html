@@ -1,13 +1,114 @@
 {{define "admin_client_form.html"}}{{template "admin_head" .}}
-    {{if .Secret}}
-    <section class="panel" style="max-width:760px; margin-bottom:20px">
-      <div class="panel-h"><h2>客户端凭据（仅显示一次）</h2></div>
+    {{if not .Client.ClientID}}
+    <section class="panel" style="margin-bottom:20px">
+      <div class="panel-h"><h2>顺序：先去对方应用看一眼，再回来填</h2></div>
       <div class="panel-b">
-        <dl class="kv">
-          <dt>Client ID</dt><dd><code>{{.Client.ClientID}}</code></dd>
-          <dt>Client Secret</dt><dd><div class="secret">{{.Secret}}</div></dd>
-        </dl>
-        <p class="hint">关掉这个页面就再也看不到了。丢了可以用下面的「重置密钥」生成新的。</p>
+        <ol class="steps">
+          <li>打开要接入的应用的设置页，找到 <b>OIDC / 单点登录 / SSO</b> 那一块。它会把要填的字段列出来，并且给出<b>它自己的回调地址</b>。</li>
+          <li>把那个回调地址抄过来，填进右边的「回调地址」；授权范围写 <code>openid profile email</code>。</li>
+          <li>创建成功后，本页会变成一张对照表，逐项列出 Issuer / Client ID / Client Secret / Scope，照着复制回对方应用就配完了。</li>
+        </ol>
+        <p class="hint">回调地址由对方应用决定，不是我们定的。它一般叫 <b>Callback URL</b> / <b>Redirect URI</b>，形态像
+          <code>https://应用域名/auth/callback</code>、<code>/oauth2/callback</code>、<code>/api/oidc/callback</code>、
+          <code>/login/generic_oauth</code>。找不到就翻它的文档里「OIDC」那节。</p>
+      </div>
+    </section>
+    {{end}}
+
+    {{if .Client.ClientID}}
+    <section class="panel" style="margin-bottom:20px">
+      <div class="panel-h">
+        <h2>复制到对方应用</h2>
+        <span class="tag plain">逐项对照，复制粘贴即可</span>
+      </div>
+      <div class="panel-b" style="padding:0">
+        <table class="tbl copy-tbl">
+          <thead>
+            <tr><th>对方应用的字段</th><th>填这个</th><th style="width:76px"></th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <div class="field-name">Issuer</div>
+                <div class="field-alias">颁发者 / Provider URL / 发现地址</div>
+              </td>
+              <td>
+                <span class="val">{{.Issuer}}</span>
+                <p class="hint">支持 Discovery 的应用只填这一项，授权/Token/UserInfo 端点会自动拉取。<b>以这里的值为准</b>，不要拿后台地址自己拼——issuer 可能是另一个域名。</p>
+              </td>
+              <td><button class="b sm" type="button" data-copy="{{.Issuer}}">复制</button></td>
+            </tr>
+            <tr>
+              <td>
+                <div class="field-name">Client ID</div>
+                <div class="field-alias">客户端 ID / 应用 ID</div>
+              </td>
+              <td><span class="val">{{.Client.ClientID}}</span></td>
+              <td><button class="b sm" type="button" data-copy="{{.Client.ClientID}}">复制</button></td>
+            </tr>
+            <tr>
+              <td>
+                <div class="field-name">Client Secret</div>
+                <div class="field-alias">客户端密钥 / 密码</div>
+              </td>
+              {{if .Secret}}
+              <td>
+                <div class="secret" style="margin:0">{{.Secret}}</div>
+                <p class="hint">密钥用 bcrypt 存在 Hydra 里，取不回原文，所以<b>只在刚创建或刚重置时显示这一次</b>。现在不复制，关掉页面就得重置。</p>
+              </td>
+              <td><button class="b sm" type="button" data-copy="{{.Secret}}">复制</button></td>
+              {{else}}
+              <td>
+                <span class="tag plain">已保存，不可查看</span>
+                <p class="hint">不是丢了，是 Hydra 只存哈希、没法还原。对方应用里那份能用就行；真要重新拿一份，点右下表单的「重置密钥」，旧密钥立即失效。</p>
+              </td>
+              <td><span class="hint">—</span></td>
+              {{end}}
+            </tr>
+            <tr>
+              <td>
+                <div class="field-name">Scope</div>
+                <div class="field-alias">授权范围 / Scopes</div>
+              </td>
+              <td>
+                <span class="val">{{if .Client.Scope}}{{.Client.Scope}}{{else}}openid profile email{{end}}</span>
+                <p class="hint">要让它能长期免登（离线访问）就再加 <code>offline_access</code>，同时在本页表单里勾上 refresh_token。</p>
+              </td>
+              <td><button class="b sm" type="button" data-copy="{{if .Client.Scope}}{{.Client.Scope}}{{else}}openid profile email{{end}}">复制</button></td>
+            </tr>
+            <tr>
+              <td>
+                <div class="field-name">Redirect URI</div>
+                <div class="field-alias">只有对方要求填时才用</div>
+              </td>
+              <td>
+                <span class="val">{{range $i, $u := .Client.RedirectURIs}}{{if $i}}<br>{{end}}{{$u}}{{end}}</span>
+                <p class="hint">这个值是从对方应用抄过来的，两边必须<b>逐字符一致</b>，多一个结尾斜杠都会报 <code>redirect_uri mismatch</code>。</p>
+              </td>
+              <td></td>
+            </tr>
+            <tr>
+              <td>
+                <div class="field-name">字段映射</div>
+                <div class="field-alias">Claim / 属性映射</div>
+              </td>
+              <td>
+                <details>
+                  <summary>对方要求填 claim 名时展开</summary>
+                  <dl class="kv" style="grid-template-columns:104px 1fr; font-size:12.5px">
+                    <dt>标识符</dt><dd><code>sub</code></dd>
+                    <dt>显示名称</dt><dd><code>name</code></dd>
+                    <dt>邮箱</dt><dd><code>email</code></dd>
+                    <dt>头像</dt><dd><code>picture</code></dd>
+                    <dt>用户名</dt><dd><code>preferred_username</code></dd>
+                  </dl>
+                  <p class="hint">填的是 claim 名，不是值。标识符用 <code>sub</code> 最稳——它跟着账号走；换成邮箱的话，哪天改邮箱账号就断了。</p>
+                </details>
+              </td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
     {{end}}
@@ -27,7 +128,7 @@
               <label class="label" for="redirect_uris">回调地址（Redirect URI）</label>
               <textarea id="redirect_uris" name="redirect_uris" rows="3" required placeholder="https://beszel.mahoo12138.cn/api/oidc/callback">{{range $i, $u := .Client.RedirectURIs}}{{if $i}}
 {{end}}{{$u}}{{end}}</textarea>
-              <p class="hint">每行一个，必须与应用文档给的 callback 完全一致（含协议与路径）。</p>
+              <p class="hint">从对方应用的 OIDC 设置页抄过来，每行一个，必须完全一致（含协议与路径）。</p>
             </div>
             <div class="field">
               <label class="label" for="post_logout_redirect_uris">登出后回跳（可选）</label>
@@ -72,15 +173,11 @@
 
       <div>
         <section class="panel" style="margin-bottom:16px">
-          <div class="panel-h"><h2>应用侧要怎么填</h2></div>
+          <div class="panel-h"><h2>手动填端点时</h2></div>
           <div class="panel-b">
             <dl class="kv" style="grid-template-columns:1fr; gap:12px">
               <div>
-                <dt style="margin-bottom:4px">Issuer</dt>
-                <dd><code>{{.Issuer}}</code></dd>
-              </div>
-              <div>
-                <dt style="margin-bottom:4px">授权端点</dt>
+                <dt style="margin-bottom:4px">授权端点 Authorization</dt>
                 <dd><code>{{.Issuer}}/oauth2/auth</code></dd>
               </div>
               <div>
@@ -92,11 +189,15 @@
                 <dd><code>{{.Issuer}}/userinfo</code></dd>
               </div>
               <div>
+                <dt style="margin-bottom:4px">登出 Logout</dt>
+                <dd><code>{{.Issuer}}/oauth2/sessions/logout</code></dd>
+              </div>
+              <div>
                 <dt style="margin-bottom:4px">Discovery</dt>
                 <dd><code>{{.Issuer}}/.well-known/openid-configuration</code></dd>
               </div>
             </dl>
-            <p class="hint">支持 Discovery 的应用（大多数）只填 issuer 就能自动发现其余端点。</p>
+            <p class="hint">只有不支持 Discovery 的老应用才需要逐个填；正常情况填 Issuer 就够了。想核对实际发出的 claim，直接打开 Discovery 或 UserInfo 看。</p>
           </div>
         </section>
 
@@ -114,4 +215,30 @@
         {{end}}
       </div>
     </div>
+
+    <script>
+    // 复制按钮：data-copy 是要复制的原文，复制后临时改文案再还原
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-copy]');
+      if (!b) return;
+      var text = b.getAttribute('data-copy');
+      var done = function () {
+        if (b.dataset.busy) return;
+        b.dataset.busy = '1';
+        var label = b.textContent;
+        b.textContent = '已复制';
+        setTimeout(function () { b.textContent = label; delete b.dataset.busy; }, 1200);
+      };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, function () {});
+      } else {
+        // http 下 clipboard API 不可用（例如本地调试），退回临时 textarea
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); } catch (err) {}
+        document.body.removeChild(ta);
+      }
+    });
+    </script>
 {{template "admin_foot" .}}{{end}}
