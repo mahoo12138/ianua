@@ -633,6 +633,28 @@ func adminClientEdit(w http.ResponseWriter, r *http.Request, s *Session) {
 	render(w, "admin_client_form.html", d)
 }
 
+// authMethodFromForm 读表单里的「客户端认证方式」。
+// 这一项决定对方应用怎么把密钥交上来：
+//
+//	client_secret_basic  密钥放 HTTP Basic 头（OIDC 默认）
+//	client_secret_post   密钥放请求体（memos 等 Go 应用常用）
+//	none                 公共客户端，无密钥，走 PKCE
+//
+// 选错的表现很有迷惑性：授权页能打开、点完授权才在换 token 时被拒，
+// 报 "The OAuth 2.0 Client supports 'client_secret_basic', but
+// 'client_secret_post' was requested"。
+func authMethodFromForm(r *http.Request) string {
+	switch m := r.PostFormValue("auth_method"); m {
+	case "client_secret_basic", "client_secret_post", "none":
+		return m
+	}
+	// 兼容旧表单（只有 public 复选框）
+	if r.PostFormValue("public") != "" {
+		return "none"
+	}
+	return "client_secret_basic"
+}
+
 // clientBody 把表单拼成 Hydra 需要的结构。
 // 注意：PUT 是整体替换，字段必须全带，否则 Hydra 会清空没传的项。
 func clientBody(r *http.Request, withID string) map[string]any {
@@ -645,10 +667,7 @@ func clientBody(r *http.Request, withID string) map[string]any {
 			grants = append(grants, g)
 		}
 	}
-	method := "client_secret_basic"
-	if r.PostFormValue("public") != "" {
-		method = "none"
-	}
+	method := authMethodFromForm(r)
 	body := map[string]any{
 		"client_name":                strings.TrimSpace(r.PostFormValue("client_name")),
 		"grant_types":                grants,
@@ -936,10 +955,7 @@ func clientFromForm(r *http.Request) *oidcClient {
 			grants = append(grants, g)
 		}
 	}
-	method := "client_secret_basic"
-	if r.PostFormValue("public") != "" {
-		method = "none"
-	}
+	method := authMethodFromForm(r)
 	return &oidcClient{
 		ClientName:              strings.TrimSpace(r.PostFormValue("client_name")),
 		RedirectURIs:            splitLines(r.PostFormValue("redirect_uris")),

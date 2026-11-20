@@ -215,6 +215,26 @@ Userinfo       https://<AUTH_DOMAIN>/userinfo
 Logout         https://<AUTH_DOMAIN>/oauth2/sessions/logout
 ```
 
+### 授权能过、换 token 却报 invalid_client
+
+后台建客户端时选的「客户端认证方式」必须和对方应用一致：
+
+| 选项 | 密钥放在哪 | 典型应用 |
+|---|---|---|
+| `client_secret_basic` | HTTP Basic 头 | Grafana、Outline、多数 Java/PHP 栈 |
+| `client_secret_post` | 请求体的 `client_secret` 字段 | memos、部分 Go 服务 |
+| `none` | 不带密钥，走 PKCE | 纯前端 / 移动端 / CLI |
+
+选错的症状很迷惑：**授权页正常打开、能点授权，换 token 那一步才失败**，报错原文
+会直接点名，例如：
+
+```text
+The OAuth 2.0 Client supports client authentication method 'client_secret_basic',
+but method 'client_secret_post' was requested.
+```
+
+去后台把这个应用的认证方式改成对方要的那个再保存即可，secret 不会因此失效。
+
 ### 能拿到的 claim
 
 `userinfo` 与 `id_token` 返回同一组 claim（实测输出）：

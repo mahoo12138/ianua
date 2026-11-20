@@ -26,8 +26,10 @@
               <td>
                 {{if eq .TokenEndpointAuthMethod "none"}}
                   <span class="tag">公共 + PKCE</span>
+                {{else if eq .TokenEndpointAuthMethod "client_secret_post"}}
+                  <span class="tag plain">机密 · post</span>
                 {{else}}
-                  <span class="tag plain">机密</span>
+                  <span class="tag plain">机密 · basic</span>
                 {{end}}
                 {{if .SkipConsent}}<span class="tag plain">免同意</span>{{end}}
               </td>
@@ -41,5 +43,5 @@
       <div class="empty">{{if .Query}}没有匹配「{{.Query}}」的应用{{else}}还没有接入应用{{end}}</div>
       {{end}}
     </section>
-    <p class="hint">每个自托管服务对应一个客户端。公共客户端（纯前端/移动端）用 <code>none</code> + PKCE，服务端应用用 <code>client_secret_basic</code>。</p>
+    <p class="hint">每个自托管服务对应一个客户端。公共客户端（纯前端/移动端）用 <code>none</code> + PKCE；服务端应用按它自己的实现选 <code>client_secret_basic</code> 或 <code>client_secret_post</code>——选错会在「换 token」那一步报 <code>invalid_client</code>。</p>
 {{template "admin_foot" .}}{{end}}
