@@ -3,9 +3,9 @@
     {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
 
     {{if and .SiteUninitialized (or (eq .Kind "login") (eq .Kind "registration"))}}
-    <div style="margin:14px 0 18px; padding:11px 14px; border:1px solid currentColor; border-radius:10px; font-size:12.5px; line-height:1.65; opacity:.85">
+    <div class="notice">
       <b>这是全新站点，还没有管理员。</b><br>
-      第一个完成注册并登录的账号会自动成为站点所有者，之后可在这里管理用户与接入的应用。
+      第一个完成注册并登录的账号会自动成为站点所有者。
     </div>
     {{end}}
 

@@ -39,7 +39,7 @@ type themeInfo struct {
 // themeCatalog 为已知主题补充展示信息；目录存在但不在表内时用目录名兜底，
 // 这样往 themes/ 里丢新目录就能出现在后台（哪怕没写介绍）。
 var themeCatalog = map[string]themeInfo{
-	"default": {Label: "经典卡片", Desc: "浅色网格底 + 居中卡片，自动适配深色模式", Swatch: []string{"#3869ad", "#e8f0fb", "#f5f7fb", "#0f141a"}},
+	"default": {Label: "Material You", Desc: "品牌色种子推导的 M3 色板，大圆角卡片、填充输入框、胶囊按钮与按压涟漪", Swatch: []string{"#3869ad", "#d8e2f7", "#f8f9ff", "#191c20"}},
 	"aurora":  {Label: "暗色极光", Desc: "深空渐变光晕 + 玻璃拟态卡片，恒为暗色", Swatch: []string{"#5b7cfa", "#38bdf8", "#12182f", "#070b18"}},
 	"split":   {Label: "分屏企业风", Desc: "左侧品牌叙事区 + 右侧表单，窄屏折叠为顶栏", Swatch: []string{"#173d75", "#2f62ab", "#f6f8fb", "#101722"}},
 	"mono":    {Label: "极简纸感", Desc: "无卡片、细分割线、下划线输入框，纸面排版", Swatch: []string{"#1c1b15", "#faf9f7", "#c9c6ba", "#8f8b7c"}},

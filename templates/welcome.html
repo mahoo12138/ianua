@@ -24,9 +24,9 @@
     <p class="sub">一个账号统一登录本站所有自托管应用。</p>
     <p class="hint">你目前还没有登录。登录后会在这里看到账户信息与安全设置。</p>
     {{if .SiteUninitialized}}
-    <div style="margin:14px 0 4px; padding:11px 14px; border:1px solid currentColor; border-radius:10px; font-size:12.5px; line-height:1.65; opacity:.85">
+    <div class="notice">
       <b>这是全新站点，还没有管理员。</b><br>
-      第一个完成注册并登录的账号会自动成为站点所有者，之后可管理用户与接入的应用。
+      第一个完成注册并登录的账号会自动成为站点所有者。
     </div>
     {{end}}
     <a class="btn" href="{{.Prefix}}/login" style="display:grid;place-items:center;text-decoration:none">登录</a>
