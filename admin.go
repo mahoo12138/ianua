@@ -707,6 +707,21 @@ func adminClientCreate(w http.ResponseWriter, r *http.Request, s *Session) {
 func adminClientUpdate(w http.ResponseWriter, r *http.Request, s *Session) {
 	id := r.PathValue("id")
 	body := clientBody(r, id)
+
+	// 重置密钥：Hydra 的 PUT 是整体替换，只有显式带上 client_secret 才会换新值，
+	// 不带就保留原来的（所以普通保存不会把已有密钥弄坏）。
+	resetSecret := r.PostFormValue("action") == "reset_secret"
+	newSecret := ""
+	if resetSecret {
+		buf := make([]byte, 32)
+		if _, err := rand.Read(buf); err != nil {
+			http.Redirect(w, r, flash(basePath+"/admin/clients/"+id, "err", "生成密钥失败："+err.Error()), http.StatusSeeOther)
+			return
+		}
+		newSecret = hex.EncodeToString(buf)
+		body["client_secret"] = newSecret
+	}
+
 	res, err := call("PUT", hp("/admin/clients/"+url.PathEscape(id)), "", body)
 	if err != nil || res.code != 200 {
 		if err == nil {
@@ -719,6 +734,29 @@ func adminClientUpdate(w http.ResponseWriter, r *http.Request, s *Session) {
 		http.Redirect(w, r, flash(basePath+"/admin/clients/"+id, "err", "应用已保存，但主题写入失败："+terr.Error()), http.StatusSeeOther)
 		return
 	}
+
+	// 新密钥只在这里显示一次：直接渲染页面而不是重定向，
+	// 避免把 secret 塞进 URL（会留在浏览器历史与 nginx 访问日志里）。
+	if resetSecret {
+		var c oidcClient
+		d := adminPage(w, r, s, "clients", "编辑应用")
+		if err := res.decode(&c); err == nil && c.ClientID != "" {
+			d.Client = &c
+		} else {
+			d.Client = &oidcClient{ClientID: id, ClientName: r.PostFormValue("client_name")}
+		}
+		d.Title = d.Client.ClientName
+		if d.Title == "" {
+			d.Title = id
+		}
+		d.Secret = newSecret
+		d.Msg = "密钥已重置。新密钥只显示这一次，请立即填进应用配置。"
+		d.ClientTheme = uiCfgClientTheme(id)
+		d.Themes = themeList()
+		render(w, "admin_client_form.html", d)
+		return
+	}
+
 	http.Redirect(w, r, flash(basePath+"/admin/clients/"+id, "msg", "已保存"), http.StatusSeeOther)
 }
 

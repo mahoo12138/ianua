@@ -7,7 +7,7 @@
           <dt>Client ID</dt><dd><code>{{.Client.ClientID}}</code></dd>
           <dt>Client Secret</dt><dd><div class="secret">{{.Secret}}</div></dd>
         </dl>
-        <p class="hint">关掉这个页面就再也看不到了。丢了只能重建客户端。</p>
+        <p class="hint">关掉这个页面就再也看不到了。丢了可以用下面的「重置密钥」生成新的。</p>
       </div>
     </section>
     {{end}}
@@ -60,6 +60,10 @@
             </div>
             <div class="row">
               <button class="b primary" type="submit">{{if .Client.ClientID}}保存修改{{else}}创建应用{{end}}</button>
+              {{if and .Client.ClientID (ne .Client.TokenEndpointAuthMethod "none")}}
+              <button class="b" type="submit" name="action" value="reset_secret"
+                      onclick="return confirm('重置后旧密钥立即失效，该应用会登录失败，直到你把新密钥填进去。确定重置？')">重置密钥</button>
+              {{end}}
               <a class="b" href="{{.Prefix}}/admin/clients">返回列表</a>
             </div>
           </form>
