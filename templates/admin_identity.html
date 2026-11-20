@@ -37,6 +37,11 @@
                 <input class="input" id="last" name="last" value="{{namepart .Ident.Traits "last"}}">
               </div>
             </div>
+            <div class="field">
+              <label class="label" for="picture">头像链接</label>
+              <input class="input" id="picture" name="picture" value="{{trait .Ident.Traits "picture"}}" placeholder="https://…（可选）">
+              <p class="hint">作为 OIDC 的 <code>picture</code> claim 提供给第三方应用。</p>
+            </div>
             <button class="b primary" type="submit">保存资料</button>
           </form>
         </div>

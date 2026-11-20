@@ -20,6 +20,11 @@
             </div>
           </div>
           <div class="field">
+            <label class="label" for="picture">头像链接</label>
+            <input class="input" id="picture" name="picture" placeholder="https://…（可选）">
+            <p class="hint">会作为 OIDC 的 <code>picture</code> claim 传给第三方应用（memos、Grafana 等）。留空则对方用默认头像。</p>
+          </div>
+          <div class="field">
             <label class="label" for="password">初始密码</label>
             <input class="input" id="password" name="password" type="password" minlength="8" autocomplete="new-password" placeholder="留空则不设密码">
             <p class="hint">留空的话用户只能走「忘记密码」设密码。设了密码请通过安全渠道告知对方。</p>
