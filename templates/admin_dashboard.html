@@ -2,25 +2,25 @@
     <section class="panel">
       <div class="panel-h">
         <h2>站点所有者</h2>
-        {{if .IsOwner}}<span class="tag">这是你</span>{{end}}
+        {{if .IsOwner}}<span class="tag">当前账号</span>{{end}}
       </div>
       <div class="panel-b">
         <dl class="kv">
-          <dt>管理员</dt>
+          <dt>账号</dt>
           <dd>
-            {{if .OwnerID}}<a href="{{.Prefix}}/admin/identities/{{.OwnerID}}">{{.OwnerEmail}}</a>{{else}}<span class="tag off">尚未确定</span>{{end}}
+            {{if .OwnerID}}<a href="{{.Prefix}}/admin/identities/{{.OwnerID}}">{{.OwnerEmail}}</a>{{else}}<span class="tag off">未设置</span>{{end}}
           </dd>
-          <dt>怎么来的</dt>
+          <dt>取得方式</dt>
           <dd>
-            {{if eq .OwnerClaimMode "bootstrap"}}本站第一个登录的账号，自动获得管理权{{end}}
-            {{if eq .OwnerClaimMode "adopt"}}启动时从既有账号里认领（白名单优先，否则取最早创建的那个）{{end}}
-            {{if eq .OwnerClaimMode "manual"}}由上一任管理员手动转移{{end}}
+            {{if eq .OwnerClaimMode "bootstrap"}}站点初始化后的首个登录账号，自动取得管理权限{{end}}
+            {{if eq .OwnerClaimMode "adopt"}}站点启动时从既有账号中自动认领：优先管理员白名单，否则选择创建时间最早的账号{{end}}
+            {{if eq .OwnerClaimMode "manual"}}由上一位站点所有者手动转移{{end}}
             {{if eq .OwnerClaimMode ""}}—{{end}}
           </dd>
-          <dt>确定时间</dt>
+          <dt>生效时间</dt>
           <dd>{{fmtTime .OwnerClaimedAt}}</dd>
         </dl>
-        <p class="hint">换人：在目标账号的详情页点「设为所有者」。</p>
+        <p class="hint">变更所有者：请在目标账号的详情页选择「设为站点所有者」。</p>
       </div>
     </section>
 
@@ -28,7 +28,7 @@
       <div class="stat">
         <div class="k">用户</div>
         <div class="v">{{index .Counts "identities"}}</div>
-        <div class="n">其中 {{index .Counts "active"}} 个启用</div>
+        <div class="n">其中 {{index .Counts "active"}} 个已启用</div>
       </div>
       <div class="stat">
         <div class="k">接入应用</div>
@@ -38,14 +38,14 @@
       <div class="stat">
         <div class="k">邮件</div>
         <div class="v">{{index .Counts "mail"}}</div>
-        <div class="n">最近 20 封</div>
+        <div class="n">最近 20 条</div>
       </div>
     </div>
 
     <section class="panel">
       <div class="panel-h">
-        <h2>最近用户</h2>
-        <mdui-button variant="text" href="{{.Prefix}}/admin/identities">全部用户</mdui-button>
+        <h2>最近创建的用户</h2>
+        <mdui-button variant="text" href="{{.Prefix}}/admin/identities">查看全部</mdui-button>
       </div>
       {{if .Identities}}
       <div class="scroll">
@@ -66,14 +66,14 @@
         </table>
       </div>
       {{else}}
-      <div class="empty">还没有用户</div>
+      <div class="empty">暂无用户</div>
       {{end}}
     </section>
 
     <section class="panel">
       <div class="panel-h">
-        <h2>最近邮件</h2>
-        <mdui-button variant="text" href="{{.Prefix}}/admin/mail">全部</mdui-button>
+        <h2>最近发送的邮件</h2>
+        <mdui-button variant="text" href="{{.Prefix}}/admin/mail">查看全部</mdui-button>
       </div>
       {{if .Msgs}}
       <div class="scroll">

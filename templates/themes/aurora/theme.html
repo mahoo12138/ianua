@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex, nofollow">
-<title>{{.Title}} · mahoo id</title>
+<title>{{.Title}} · {{.SiteName}}</title>
 <style>
 :root{
   --bg:#070b18; --bg2:#0c1228; --card:rgba(21,28,54,.62); --card-2:rgba(13,19,40,.55); --line:rgba(150,170,230,.17);
@@ -20,7 +20,7 @@
 html,body{height:100%}
 body{
   margin:0; color:var(--fg); background:var(--bg);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Source Han Sans SC","WenQuanYi Micro Hei",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
   font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased;
   display:flex; align-items:center; justify-content:center; padding:28px 16px;
 }
@@ -91,6 +91,10 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
   padding:11px 13px; border-radius:10px; font-size:13.5px; margin-bottom:16px;
   background:var(--err-bg); color:var(--err); border-left:3px solid var(--err);
 }
+.notice{
+  padding:11px 13px; border-radius:10px; font-size:13px; line-height:1.6; margin:0 0 16px;
+  background:var(--brand-soft); color:var(--fg); border-left:3px solid var(--brand);
+}
 .links{display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:20px; padding-top:16px; border-top:1px solid var(--line)}
 .links a{font-size:13.5px; color:var(--brand); text-decoration:none}
 .links a:hover{text-decoration:underline}
@@ -103,9 +107,11 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
 .qr img{width:172px; height:172px; padding:8px; background:#fff; border-radius:12px; display:block; margin:0 auto}
 .ident{display:flex; align-items:center; gap:12px; padding:13px; border:1px solid var(--line); border-radius:14px; background:var(--card-2); margin-bottom:18px}
 .avatar{
+  position:relative; overflow:hidden;
   width:38px; height:38px; flex:0 0 38px; border-radius:50%; display:grid; place-items:center;
   background:var(--brand-soft); color:var(--brand); font-weight:700; font-size:15px; text-transform:uppercase;
 }
+.avatar-img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover}
 .ident .n{font-size:14.5px; font-weight:600}
 .ident .e{font-size:12.5px; color:var(--muted); word-break:break-all}
 .foot{margin-top:22px; font-size:12px; color:var(--muted); text-align:center; line-height:1.7; overflow-wrap:anywhere}
@@ -125,12 +131,12 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
         <ellipse cx="16" cy="16" rx="13" ry="5.6" fill="none" stroke="currentColor" stroke-width="1.3" opacity=".5" transform="rotate(-26 16 16)"/>
         <circle cx="27.4" cy="8.8" r="1.9" fill="currentColor" opacity=".85"/>
       </svg>
-      <span class="wordmark">mahoo <b>id</b></span>
+      <span class="wordmark"><b>{{.SiteName}}</b></span>
     </div>
 {{end}}
 
 {{define "foot"}}
-    <p class="foot">mahoo12138.cn 统一身份认证</p>
+    <p class="foot">{{.SiteName}} 统一身份认证</p>
   </div>
 </main>
 </body>

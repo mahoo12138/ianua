@@ -2,15 +2,21 @@
     <section class="panel">
       <div class="panel-h">
         <h2>门户主题</h2>
-        <span class="tag plain">当前默认：{{themeLabel .DefaultTheme}}</span>
+        <div class="row">
+          <span class="tag plain">当前默认主题：{{themeLabel .DefaultTheme}}</span>
+          <form method="post" action="{{.Prefix}}/admin/appearance/reload">
+            {{template "csrf" .}}
+            <mdui-button variant="outlined" type="submit">重新加载模板</mdui-button>
+          </form>
+        </div>
       </div>
       <div class="panel-b">
-        <p class="hint" style="margin:0 0 var(--space-4)">作用于门户的登录、注册、找回、验证、授权与账户页；预览不改变默认值。</p>
+        <p class="hint" style="margin:0 0 var(--space-4)">应用于门户的登录、注册、找回密码、授权确认及账户页面；预览不会修改默认主题。</p>
         <div class="themes">
           {{range .Themes}}
           <div class="theme{{if eq .Name $.DefaultTheme}} on{{end}}">
             <div class="swatch">{{range .Swatch}}<i style="background:{{.}}"></i>{{end}}</div>
-            <h3>{{.Label}}{{if eq .Name $.DefaultTheme}} <span class="tag">默认</span>{{end}}</h3>
+            <h3>{{.Label}}{{if eq .Name $.DefaultTheme}} <span class="tag">默认</span>{{end}}{{if .Custom}} <span class="tag plain">自定义</span>{{end}}</h3>
             <p>{{.Desc}}</p>
             <div class="row">
               <mdui-button variant="outlined" href="{{$.Prefix}}/login?theme={{.Name}}" target="_blank" rel="noopener">预览</mdui-button>
@@ -29,9 +35,9 @@
     </section>
 
     <section class="panel">
-      <div class="panel-h"><h2>按应用覆盖</h2></div>
+      <div class="panel-h"><h2>应用级主题设置</h2></div>
       <div class="panel-b">
-        <p class="hint" style="margin:0 0 var(--space-4)">未绑定的应用跟随全局默认。</p>
+        <p class="hint" style="margin:0 0 var(--space-4)">未单独设置的应用将使用全局默认主题。</p>
         {{if .Clients}}
         <div class="scroll">
           <table class="tbl">
@@ -50,7 +56,7 @@
                 <form method="post" action="{{$.Prefix}}/admin/clients/{{.ClientID}}/theme" class="row">
                   {{template "csrf" $}}
                   <mdui-select name="theme" variant="outlined" value="{{$cur}}" style="min-width:200px">
-                    <mdui-menu-item value="">跟随全局默认</mdui-menu-item>
+                    <mdui-menu-item value="">使用全局默认主题</mdui-menu-item>
                     {{range $.Themes}}<mdui-menu-item value="{{.Name}}">{{.Label}}</mdui-menu-item>{{end}}
                   </mdui-select>
                   <mdui-button variant="outlined" type="submit">保存</mdui-button>
@@ -62,7 +68,7 @@
           </table>
         </div>
         {{else}}
-        <div class="empty">还没有接入应用。先到「应用」创建一个，再回来绑定主题。</div>
+        <div class="empty">暂无接入应用。请先在「应用」中创建应用，再设置主题。</div>
         {{end}}
       </div>
     </section>

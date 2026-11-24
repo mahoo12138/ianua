@@ -28,7 +28,7 @@ ianua 把这些都做成页面。
 
 ## 功能
 
-- **完整自助流程**：登录、注册、找回密码、邮箱验证、账户设置、授权确认、登出，全中文
+- **完整自助流程**：登录、注册、找回密码、账户设置、授权确认、登出，全中文
 - **三种第二因素/无密码**：Passkey（第一因素，指纹/面容）、WebAuthn 安全密钥（第二因素）、TOTP
 - **内置登录页主题**：多套页面壳随时切换，还能给每个接入应用绑定专属主题（见下文「登录页主题」）
 - **管理后台**：用户增删改查、会话注销、OIDC 客户端 CRUD、主题外观、邮件队列查看
@@ -65,9 +65,11 @@ docker compose up -d --build
 docker compose up -d
 ```
 
-### 验证
+### 邮件
 
-注册后要收一封验证邮件。默认投递到内置 Mailpit：<http://localhost:13012>。
+默认不发送注册验证邮件（`selfservice.flows.verification.enabled: false`）：
+这是自部署门户，第一个账号即站点所有者，邮箱认证没有意义。
+找回密码仍会发验证码，默认投递到内置 Mailpit：<http://localhost:13012>。
 换成真实邮箱只需改 `.env`：
 
 ```dotenv
@@ -154,6 +156,11 @@ nginx 只会命中先声明的那个 server 块。真要单域，只能把 Hydra
 | `COURIER_SMTP_*` | | 邮件；默认指向内置 mailpit |
 | `UI_BASE_PATH` | | 默认 `/`。改成 `/ui` 就挂到子路径 |
 | `UI_CONFIG_PATH` | | 主题选择落盘位置，容器内默认 `/data/ui.json`（named volume）。裸跑调试可设 `./data/ui.json` |
+| `S3_ENDPOINT` | | 头像上传的 S3 兼容端点（AWS S3 / MinIO / R2 / OSS）。**全部 `S3_*` 留空 = 关闭上传，头像回退首字母** |
+| `S3_BUCKET` | | 桶名；桶需允许匿名读取头像对象（链接会作为 `picture` claim 对外下发） |
+| `S3_REGION` | | 默认 `us-east-1` |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | | 访问密钥 |
+| `S3_PUBLIC_URL` | | 头像公开访问基址，省略时默认 `{endpoint}/{bucket}`；桶挂 CDN 时填 CDN 地址 |
 | `HTTP_PORT` | | nginx 的宿主端口，默认 18086 |
 | `DATA_DIR` | | SQLite 存放位置，默认 `./data` |
 
@@ -286,14 +293,22 @@ but method 'client_secret_post' was requested.
 |---|---|---|
 | `sub` | identity UUID，永久稳定 | `4114aeb6-36cb-4d7e-…` |
 | `email` / `email_verified` | traits.email | `you@example.com` / `true` |
-| `name` | traits.name 的 first + last | `Ma Hoo` |
-| `given_name` / `family_name` | traits.name | `Ma` / `Hoo` |
+| `name` | traits.name（昵称，选填） | `小马` |
+| `nickname` | 同 `name`，昵称模式下两者等值 | `小马` |
 | `preferred_username` | 回退为邮箱 | `you@example.com` |
 | `picture` | traits.picture（可选，后台可填） | `https://…/avatar.png` |
+
+> **历史数据**：2026-11 之前 `name` 是 `{first,last}` 对象，旧账号由启动迁移
+> 自动拍平成字符串（幂等，见 owner.go `migrateNicknames`）；拍平后的展示与
+> 迁移前完全一致。对象形态读取的兼容分支仍在，迁移完成前 claim 不丢字段。
 
 补字段的办法：在 `deploy/kratos/identity.schema.json` 的 traits 里加属性，
 `claimsOf()` 会把 traits 原样摊平成 claim，不需要改 Go 代码。注意 schema 是
 `additionalProperties: false`，不声明的字段写不进去。
+
+> **改 schema 要重启 kratos**：schema 文件是只读挂载进 kratos 容器的，
+> `docker compose up -d` 只会重建 ianua，需要再执行 `docker compose restart kratos`
+> 才会加载新 schema。数据形态的迁移（如昵称化）由 ianua 启动时自动完成。
 
 ### 字段映射怎么填（以 memos 为例）
 
@@ -302,12 +317,31 @@ memos 的「字段映射」要填的是 **claim 名**，不是值。它的默认
 | memos 字段 | 填 | 说明 |
 |---|---|---|
 | 标识符（Identifier）* | `sub` | 最稳。改用邮箱的话，邮箱一变账号就断 |
-| 显示名称 | `name` | 没填姓名时为空，memos 会回退显示标识符 |
+| 显示名称 | `name` | 没填昵称时为空，memos 会回退显示标识符 |
 | 邮箱 | `email` | 直接用 |
 | 头像链接（Avatar URL） | `picture` | 后台给用户填了头像 URL 才有值，否则对方用默认头像 |
 
-> **注意**：memos 只读取 userinfo 里的**字符串**字段。本项目的 `name` 在 Kratos
-> 里是 `{first,last}` 对象，但 `claimsOf()` 已经摊平成字符串，所以能直接用。
+> **注意**：memos 只读取 userinfo 里的**字符串**字段。本项目的 `name` 就是
+> 字符串昵称，直接可用。
+
+### 头像怎么维护
+
+头像就是 identity 的 `traits.picture`，一个绝对 `http(s)` URL，配置了 `S3_*`
+环境变量后支持直接上传（见「配置」一节）。
+
+- **用户自助上传**：账户设置 → 个人资料，点击头像选图即传。服务端限 2MB，按真实字节嗅探类型
+  （jpg / png / webp / gif），存进 S3 后把公开 URL 写入 `traits.picture`；
+  替换或移除时自动清理旧对象（只清本站前缀且属于本人头像的 key）。对象 key 按
+  内容哈希寻址，换图必然换 URL，浏览器与 CDN 的旧缓存自然失效。**未配置 S3 时**
+  不出现上传组件（保留「头像链接」文本框），头像回退首字母。
+- **移除**：账户设置 → 个人资料「移除头像」，或留空「头像链接」字段提交。
+- **后台代上传**：用户详情页有「上传头像」按钮（S3 启用时显示），管理员可代用户传图；对象与链接归属于该用户。不再提供 URL 代填。
+- **站内展示**：欢迎页、授权页、登出页、后台用户详情优先显示这张图；没填或加载
+  失败则回退为昵称/邮箱首字母的圆形头像。登录/注册页**不放用户头像**（此时还没有身份），
+  只保留品牌标记。
+- **对外输出**：把 URL 原样作为 `picture` claim 交给第三方应用；不自动拼 Gravatar，
+  避免把用户邮箱暴露给第三方图床。站内加载图片带 `referrerpolicy="no-referrer"`，
+  只放行 `http/https`，图片挂了会自动回退首字母。
 
 ### 一个已知限制
 

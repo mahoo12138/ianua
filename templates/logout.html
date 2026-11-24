@@ -4,7 +4,7 @@
 
     {{if .Session}}{{if .Session.Identity}}
     <div class="ident">
-      <div class="avatar">{{initial .Session.Identity.Traits.email}}</div>
+      {{template "avatar" .Session.Identity.Traits}}
       <div>
         <div class="n">{{displayName .Session.Identity.Traits}}</div>
         <div class="e">{{.Session.Identity.Traits.email}}</div>
@@ -12,9 +12,11 @@
     </div>
     {{end}}{{end}}
 
-    <p class="hint">退出后将同时结束本浏览器在身份中心的登录状态，其他应用需要重新授权。</p>
+    <p class="hint">退出后，本浏览器在身份中心的登录状态将同时结束，其他应用需重新授权。</p>
 
-    <form method="post">
+    <form method="post" action="{{.Prefix}}/logout">
+      {{template "csrf" .}}
+      {{if .OIDCLogoutToken}}<input type="hidden" name="oidc_logout" value="{{.OIDCLogoutToken}}">{{end}}
       <div class="row">
         <button class="btn ghost" type="button" onclick="history.back()">取消</button>
         <button class="btn" type="submit">退出登录</button>

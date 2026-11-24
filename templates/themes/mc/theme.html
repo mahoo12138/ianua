@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="robots" content="noindex, nofollow">
-<title>{{.Title}} · mahoo id</title>
+<title>{{.Title}} · {{.SiteName}}</title>
 <!-- 像素字体(Fusion Pixel 12px,OFL):随二进制 embed,由 /themes-assets/ 提供,一年强缓存 -->
 <link rel="preload" href="{{assetURL .Prefix "mc" "pixel.woff2"}}" as="font" type="font/woff2" crossorigin>
 <style>
@@ -26,7 +26,7 @@
 html,body{height:100%}
 body{
   margin:0; color:var(--fg); background:#6e9cf2;
-  font-family:"Pixel MC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  font-family:"Pixel MC","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Source Han Sans SC","WenQuanYi Micro Hei",system-ui,sans-serif;
   font-size:12px; line-height:1.65; font-weight:400;
   -webkit-font-smoothing:none; font-smooth:never;
   display:flex; align-items:center; justify-content:center; padding:32px 16px 96px;
@@ -141,6 +141,24 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
 }
 .btn:hover{background:linear-gradient(#7d8bc0, #5f6da0); color:var(--gold-soft)}
 .btn:active{transform:translateY(2px); box-shadow:inset 2px 2px 0 rgba(0,0,0,.4), inset -2px -2px 0 rgba(255,255,255,.3)}
+/* 设置页 tab（共享模板 .stab）：mc 覆盖成像素直角石按钮 */
+body .stab{border-radius:0}
+body .stab[aria-selected=true]{
+  background:linear-gradient(#8b8b8b, #6e6e6e); color:#fff; text-shadow:var(--shadow-txt);
+  border:2px solid #000;
+  box-shadow:inset 2px 2px 0 rgba(255,255,255,.35), inset -2px -2px 0 rgba(0,0,0,.4);
+}
+body .stab:focus-visible{outline:2px solid var(--gold)}
+/* 密钥复制芯片：无外框，悬停/复制成功用主题色 */
+body .totp-secret.copied .totp-secret-tip{color:var(--grass-hi)}
+/* 组分隔线：恢复 mc 自己的 2px 暗白线（页面级规则的颜色偏亮） */
+body .grp-block + .grp-block .grp{border-top:2px solid rgba(255,255,255,.12)}
+/* 设置页弹层（共享模板 dialog.pdlg）：mc 覆盖成像素方块面板 */
+body dialog.pdlg{
+  background:rgba(12,13,16,.94); border:2px solid #000; border-radius:0;
+  box-shadow:inset 2px 2px 0 rgba(255,255,255,.14), inset -2px -2px 0 rgba(0,0,0,.6), 0 26px 60px -18px rgba(0,0,0,.85);
+}
+body .pdlg-close{border-radius:0}
 .btn.ghost{background:linear-gradient(#3c3c40, #2e2e32); box-shadow:inset 2px 2px 0 rgba(255,255,255,.16), inset -2px -2px 0 rgba(0,0,0,.5); color:var(--fg2)}
 .btn.ghost:hover{background:linear-gradient(#4a4a50, #38383e); color:var(--gold-soft)}
 /* 通行密钥按钮：图标与文字居中对齐 */
@@ -156,6 +174,11 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
 .block{
   padding:10px 12px; font-size:12px; margin-bottom:16px;
   background:var(--err-bg); color:var(--err); border:2px solid var(--err-line); border-radius:0;
+}
+.notice{
+  padding:10px 12px; font-size:12px; line-height:1.7; margin-bottom:16px;
+  background:rgba(0,0,0,.45); color:var(--fg); border:2px solid var(--gold); border-radius:0;
+  text-shadow:var(--shadow-txt);
 }
 .links{display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:22px; padding-top:16px; border-top:2px solid rgba(255,255,255,.12)}
 .links a{font-size:12px; color:var(--fg2); text-decoration:none; text-shadow:var(--shadow-txt)}
@@ -175,9 +198,11 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
   border:2px solid rgba(255,255,255,.14); background:rgba(0,0,0,.45);
 }
 .avatar{
+  position:relative; overflow:hidden;
   width:40px; height:40px; flex:0 0 40px; border-radius:0; display:grid; place-items:center;
   background:#101013; color:var(--grass-hi); font-size:16px; text-transform:uppercase; border:2px solid var(--grass-dark);
 }
+.avatar-img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover}
 .ident .n{font-size:12px; color:var(--fg)}
 .ident .e{font-size:12px; color:var(--muted); word-break:break-all}
 .foot{margin-top:24px; font-size:12px; color:var(--muted); text-align:center; line-height:1.7; overflow-wrap:anywhere; text-shadow:var(--shadow-txt)}
@@ -205,15 +230,15 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
 <div class="vignette" aria-hidden="true"></div>
 <main class="wrap">
   <div class="card">
-    <span class="splash" aria-hidden="true">{{randomOf "100% 自托管!" "支持通行密钥!" "单二进制 13MB!" "零第三方依赖!" "Kratos + Hydra!" "别用 admin 当密码!" "先登录,再挖矿!"}}</span>
+    <span class="splash" aria-hidden="true">{{randomOf "100% 自托管!" "支持通行密钥!" "单二进制!" "纯 Go 实现!" "身份 + OIDC!" "别用 admin 当密码!" "先登录,再挖矿!"}}</span>
     <div class="brand">
       <img src="{{assetURL .Prefix "mc" "grass-side.png"}}" width="32" height="32" alt="">
-      <span class="wordmark">mahoo <b>id</b></span>
+      <span class="wordmark"><b>{{.SiteName}}</b></span>
     </div>
 {{end}}
 
 {{define "foot"}}
-    <p class="foot">mahoo12138.cn 统一身份认证</p>
+    <p class="foot">{{.SiteName}} 统一身份认证</p>
   </div>
 </main>
 </body>

@@ -1,0 +1,42 @@
+{{define "admin_settings.html"}}{{template "admin_head" .}}
+    <div class="grid2">
+      <section class="panel">
+        <div class="panel-h"><h2>站点策略</h2></div>
+        <div class="panel-b">
+          <form method="post" action="{{.Prefix}}/admin/settings">
+            {{template "csrf" .}}
+            <div class="field">
+              <mdui-checkbox name="registration_enabled" value="1" {{if .AdminRegEnabled}}checked{{end}}>允许自助注册</mdui-checkbox>
+              <p class="hint" style="margin-top:4px">关闭后，仅管理员可在后台「用户」中创建账号（首个所有者账号初始化不受此限制）。</p>
+            </div>
+            <div class="field">
+              <mdui-checkbox name="email_verification_enabled" value="1" {{if .AdminEmailVerify}}checked{{end}}>开启邮箱验证</mdui-checkbox>
+              <p class="hint" style="margin-top:4px">开启后，新注册用户需输入邮箱验证码完成验证，且 OIDC 的 <code>email_verified</code> 将如实反映验证状态；关闭时默认视为已验证。</p>
+            </div>
+            <div class="form-actions" style="justify-content:flex-start">
+              <mdui-button variant="filled" type="submit">保存策略</mdui-button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h"><h2>自定义模板</h2></div>
+        <div class="panel-b">
+          <dl class="kv" style="margin-bottom:var(--space-4)">
+            <dt>覆写目录</dt>
+            <dd><code>{{if .CustomTemplatesDir}}{{.CustomTemplatesDir}}{{else}}未设置{{end}}</code></dd>
+            <dt>目录状态</dt>
+            <dd>{{if .CustomTemplatesActive}}<span class="tag">已加载</span>{{else}}<span class="tag plain">未挂载（使用内置模板）</span>{{end}}</dd>
+            <dt>最近解析</dt>
+            <dd>{{fmtTime .TemplatesLoadedAt}}</dd>
+          </dl>
+          <p class="hint" style="margin-bottom:var(--space-4)">支持在该目录下放置 <code>themes/&lt;name&gt;/theme.html</code>、<code>pages/*.html</code>、<code>email/*.txt</code> 免重编译覆写界面与邮件；也可向进程发送 <code>SIGHUP</code> 热重载。</p>
+          <form method="post" action="{{.Prefix}}/admin/appearance/reload">
+            {{template "csrf" .}}
+            <mdui-button variant="outlined" type="submit">重新加载模板</mdui-button>
+          </form>
+        </div>
+      </section>
+    </div>
+{{template "admin_foot" .}}{{end}}

@@ -39,8 +39,11 @@
   --focus-ring: 0 0 0 3px rgba(56, 105, 173, .22);
 
   /* ---- 2. 字体与排版 ---- */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  /* 中文字体前置：若让纯西文字体打头，部分 Windows/Chromium 组合下
+     中文会跳过整条回退链落到宋体（截图里就是这么发现的）。 */
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans SC", "Source Han Sans SC", "WenQuanYi Micro Hei",
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, "Cascadia Code", Consolas, monospace;
 
   --text-xs: 12px;    /* 辅助说明、时间戳 */
@@ -70,11 +73,12 @@
   --space-8: 32px;
   --space-10: 40px;
 
-  /* ---- 4. 圆角：按元素层级，而不是全站一个值 ---- */
-  --radius-sm: 6px;    /* 标签、代码块 */
-  --radius-md: 10px;   /* 按钮、输入框 */
-  --radius-lg: 14px;   /* 面板 */
-  --radius-xl: 20px;   /* 弹窗 */
+  /* ---- 4. 圆角：严格对应 Material 3 形状刻度 ----
+     extra-small 4 / small 8 / medium 12 / large 16 / extra-large 28 / full */
+  --radius-sm: 8px;    /* 标签、代码块：M3 small */
+  --radius-md: 12px;   /* 卡片、容器：M3 medium */
+  --radius-lg: 16px;   /* 侧边抽屉、强调容器：M3 large */
+  --radius-xl: 28px;   /* 对话框：M3 extra-large */
   --radius-full: 999px;
 
   /* ---- 5. 阴影：只给"浮起来"的东西用，面板默认无阴影 ---- */
@@ -259,7 +263,7 @@
   --mdui-typescale-title-medium-font: var(--font-sans);
   --mdui-typescale-title-small-font: var(--font-sans);
   --mdui-typescale-label-large-font: var(--font-sans);
-  --mdui-typescale-label-large-size: 13px;
+  --mdui-typescale-label-large-size: 14px;
   --mdui-typescale-label-large-weight: 500;
   --mdui-typescale-body-large-size: 14px;
   --mdui-typescale-body-medium-size: 13px;

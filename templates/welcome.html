@@ -1,10 +1,24 @@
 {{template "head" .}}
+    <style>
+      /* 结果提示（通用）；头像管理已统一收进「账户设置 → 个人资料」 */
+      .flash-msg{max-width:420px;margin:0 auto 14px;padding:10px 14px;border-radius:12px;font-size:13.5px}
+      .flash-msg.ok{background:rgba(27,107,77,.14);color:var(--ok,var(--grass,var(--md-success,#1b6b4d)))}
+      .flash-msg.err{background:rgba(186,26,26,.14);color:var(--err,var(--md-error,#ba1a1a))}
+    </style>
+    {{if .Msg}}<div class="flash-msg ok" role="status">{{.Msg}}</div>{{end}}
+    {{if .ErrMsg}}<div class="flash-msg err" role="alert">{{.ErrMsg}}</div>{{end}}
     {{if .Session}}{{with .Session.Identity}}
-    <h1 class="title">你好，{{displayName .Traits}}</h1>
-    <p class="sub">你已在 mahoo id 登录，正在使用统一身份访问各个应用。</p>
+    <h1 class="title">您好，{{displayName .Traits}}</h1>
+    <p class="sub">您已在 {{$.SiteName}} 登录，正在使用统一身份访问各应用。</p>
+
+    {{if and $.EmailVerificationEnabled (not $.EmailVerified)}}
+    <div class="notice">
+      您的邮箱尚未完成验证。<a href="{{$.Prefix}}/verification">立即验证邮箱</a>
+    </div>
+    {{end}}
 
     <div class="ident">
-      <div class="avatar">{{initial .Traits.email}}</div>
+      {{template "avatar" .Traits}}
       <div>
         <div class="n">{{displayName .Traits}}</div>
         <div class="e">{{.Traits.email}}</div>
@@ -15,24 +29,28 @@
 
     <nav class="links">
       <a href="{{$.Prefix}}/settings">账户设置</a>
-      <a href="{{$.Prefix}}/verification">验证邮箱</a>
       {{if $.IsAdmin}}<a href="{{$.Prefix}}/admin">管理后台</a>{{end}}
       <a href="{{$.Prefix}}/logout">退出登录</a>
     </nav>
     {{end}}{{else}}
+    {{if .SiteUninitialized}}
+    <h1 class="title">创建第一个账号</h1>
+    <p class="sub">当前站点尚未设置管理员。</p>
+    <p class="hint">首个完成注册并登录的账号将自动成为站点所有者，之后可在此管理账号与应用。</p>
+    <a class="btn" href="{{.Prefix}}/registration" style="display:grid;place-items:center;text-decoration:none">创建账号</a>
+    <nav class="links">
+      <a href="{{.Prefix}}/login">已有账号，前往登录</a>
+      <a href="{{.Prefix}}/recovery">忘记密码</a>
+    </nav>
+    {{else}}
     <h1 class="title">身份中心</h1>
     <p class="sub">一个账号统一登录本站所有自托管应用。</p>
-    <p class="hint">你目前还没有登录。登录后会在这里看到账户信息与安全设置。</p>
-    {{if .SiteUninitialized}}
-    <div class="notice">
-      <b>这是全新站点，还没有管理员。</b><br>
-      第一个完成注册并登录的账号会自动成为站点所有者。
-    </div>
-    {{end}}
+    <p class="hint">您尚未登录。登录后可在此查看账户信息与安全设置。</p>
     <a class="btn" href="{{.Prefix}}/login" style="display:grid;place-items:center;text-decoration:none">登录</a>
     <nav class="links">
       <a href="{{.Prefix}}/registration">创建账号</a>
       <a href="{{.Prefix}}/recovery">忘记密码</a>
     </nav>
+    {{end}}
     {{end}}
 {{template "foot" .}}

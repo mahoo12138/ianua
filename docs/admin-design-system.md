@@ -15,7 +15,9 @@
    （成功/危险/警告）只在表达状态时出现，不做装饰。
 2. **靠描边分区，不靠阴影**。面板默认 `1px` 边框、无阴影；阴影只给真正浮起来的
    东西（对话框、下拉菜单）。这样一屏里十几张卡片也不会显脏。
-3. **圆角按层级分三档**，不是全站一个值：小控件 6、控件与卡片 10、面板 14。
+3. **圆角严格对应 Material 3 形状刻度**：extra-small 4 / small 8 / medium 12 /
+   large 16 / extra-large 28 / full。按钮与导航选中态用 full 胶囊，面板用 medium，
+   对话框用 extra-large，不自己发明中间值。
 4. **所有可交互元素共享一个焦点环**，键盘 Tab 过去必须看得见。
 5. **文字对比度按 WCAG AA**：正文 ≥ 7:1（接近 AAA），次要文字 ≥ 4.5:1，
    输入框描边 ≥ 3:1。
@@ -45,10 +47,14 @@
 
 ### 字体
 
-- 正文 `--font-sans`：系统栈（`-apple-system` → `PingFang SC` → `Microsoft YaHei`）。
-- 等宽 `--font-mono`：ID、密钥、端点地址、代码。
-- 刻度：`--text-xs` 12 / `--text-sm` 13 / `--text-md` 14 / `--text-lg` 16 /
-  `--text-xl` 20 / `--text-2xl` 24 / `--text-num` 28。
+- 正文 `--font-sans`：**中文字体前置**的系统无衬线栈（`PingFang SC` →
+  `Microsoft YaHei` → `Noto Sans SC` → …）。若让纯西文字体打头，部分
+  Windows/Chromium 组合下中文会跳过整条回退链落到宋体。
+- 等宽 `--font-mono`：只用于真正的代码型内容（ID、密钥、端点地址、原始 JSON）。
+  表格时间戳、邮箱等 UI 文本一律用 `--font-sans` + `tabular-nums`，避免等宽字体
+  被误读成衬线。
+- MD3 刻度：页面标题 headline-small 24/32/400，面板标题 title-medium 16/24/500，
+  按钮与导航 label-large 14/20/500，表格正文 body-medium 14/20/400。
 - 字重只有四档：400 / 500 / 600 / 700。**不要用 650、680 这类值**（旧样式里的
   毛病，已经统一掉）。
 
@@ -61,10 +67,11 @@
 
 | 令牌 | 值 | 用于 |
 |---|---|---|
-| `--radius-sm` | 6px | 标签、代码块 |
-| `--radius-md` | 10px | 按钮、输入框、导航项 |
-| `--radius-lg` | 14px | 面板、卡片 |
-| `--radius-xl` | 20px | 对话框 |
+| `--radius-sm` | 8px | 标签、代码块（M3 small） |
+| `--radius-md` | 12px | 面板、卡片（M3 medium） |
+| `--radius-lg` | 16px | 侧边抽屉、强调容器（M3 large） |
+| `--radius-xl` | 28px | 对话框（M3 extra-large） |
+| `--radius-full` | 999px | 按钮、导航选中指示器（M3 full） |
 | `--shadow-1` | 0 1px 2px | 极轻的浮起 |
 | `--shadow-2` | 0 4px 16px -4px | 下拉、悬浮卡 |
 | `--shadow-3` | 0 20px 44px -20px | 对话框 |
@@ -179,6 +186,7 @@
 | 统计卡 | `.cards` + `.stat`（`.k`/`.v`/`.n`） | 概览页 |
 | 主题卡 | `.themes` + `.theme` | 外观页画廊 |
 | 复制对照表 | `.copy-tbl` | 接入应用页 |
+| 头像 | `{{template "avatar" .Traits}}` | 跨门户/后台复用：合法 `picture` 显示图片，否则首字母；加载失败自动回退 |
 | 步骤说明 | `.steps` | 有序步骤，只在真是流程时用 |
 
 ### 按钮（MDUI）
@@ -261,6 +269,6 @@ MDUI 组件读的是自己的一套 CSS 变量（`--mdui-color-*`、`--mdui-shap
 | 约束 | 处理 |
 |---|---|
 | 组件未加载时是空壳 | 静态资源同源 embed，不依赖网络；失败时 `admin.js` 会弹 snackbar |
-| 按钮默认胶囊形 | `mdui-button` 与 `::part(button)` 都设 `--radius-md`，否则 host 的 `overflow` 会裁回胶囊 |
+| 按钮默认胶囊形 | `mdui-button` 与 `::part(button)` 都设 `--radius-full`；导航项同理，圆角要落在 host 上，否则选中底色仍是直角 |
 | 图标默认用 Material Icons 字体 | 后台**不加载图标字体**，用内联 `<svg slot="icon">`，避免多一个字体请求 |
 | `mdui-list-item` 的 `href` | 支持，会渲染成 `<a>`；`active` 控制选中态 |

@@ -79,7 +79,8 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: 
   color: var(--color-muted);
 }
 .side-foot .who {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   color: var(--color-fg-2);
   overflow-wrap: anywhere;
@@ -102,10 +103,11 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: 
   margin-bottom: var(--space-6);
 }
 .pagehead h1 {
-  font-size: var(--text-2xl);
-  font-weight: var(--weight-semibold);
-  letter-spacing: -.01em;
-  line-height: var(--leading-tight);
+  /* M3 headline-small: 24/32, weight 400 */
+  font-size: 24px;
+  font-weight: var(--weight-regular);
+  letter-spacing: 0;
+  line-height: 32px;
   margin: 0;
 }
 .pagehead .sub { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--color-muted); }
@@ -117,7 +119,7 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: 
 .panel {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   margin-bottom: var(--space-5);
   overflow: hidden;
 }
@@ -132,8 +134,10 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: 
   background: var(--color-surface);
 }
 .panel-h h2 {
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
+  /* M3 title-medium: 16/24, weight 500 */
+  font-size: 16px;
+  font-weight: var(--weight-medium);
+  line-height: 24px;
   margin: 0;
 }
 .panel-b { padding: var(--panel-pad); }
@@ -150,13 +154,17 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: 
    ========================================================================== */
 
 .scroll { overflow-x: auto; }
-.tbl { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.tbl { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 20px; }
 .tbl th {
+  /* M3 label-large: 14/20, weight 500 */
   text-align: left;
-  font-size: var(--text-xs);
+  font-size: 14px;
   font-weight: var(--weight-medium);
-  color: var(--color-muted);
-  padding: var(--space-3) var(--space-4);
+  line-height: 20px;
+  color: var(--color-fg-2);
+  height: 56px;
+  padding: 0 var(--space-4);
+  vertical-align: middle;
   background: var(--color-surface-2);
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
@@ -170,7 +178,13 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: 
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl tbody tr { transition: background var(--transition-fast); }
 .tbl tbody tr:hover td { background: var(--state-hover-bg); }
-.tbl .id { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); }
+.tbl .id {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
 .tbl .em { font-weight: var(--weight-medium); }
 .tbl .nm { color: var(--color-muted); font-size: var(--text-xs); margin-top: 2px; }
 .tbl td.actions { text-align: right; white-space: nowrap; }
@@ -207,7 +221,7 @@ code { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: 
   color: var(--color-fg);
   background: var(--color-surface);
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--mdui-shape-corner-extra-small);
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 textarea { padding: var(--space-3); line-height: var(--leading-normal); resize: vertical; font-family: var(--font-mono); font-size: var(--text-sm); }
@@ -271,6 +285,22 @@ textarea { padding: var(--space-3); line-height: var(--leading-normal); resize: 
 .kv dt { color: var(--color-muted); font-size: var(--text-xs); padding-top: 2px; }
 .kv dd { margin: 0; color: var(--color-fg); overflow-wrap: anywhere; }
 
+/* 共享头像片段在后台也复用：尺寸比门户略小 */
+.avatar-field { display: flex; align-items: center; gap: var(--space-3); }
+.avatar {
+  position: relative; overflow: hidden; width: 36px; height: 36px; flex: 0 0 36px;
+  border-radius: 50%; display: grid; place-items: center;
+  background: var(--color-brand-soft); color: var(--color-brand);
+  font-weight: 700; font-size: 14px; text-transform: uppercase;
+}
+.avatar-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+/* 后台代用户上传头像：隐藏的原生 file input，点击「上传头像」按钮触发 */
+.avatar-admin-form { display: inline-block; margin-left: var(--space-2); }
+.avatar-admin-form input[type=file] {
+  position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0);
+}
+
 .secret {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -308,7 +338,7 @@ textarea { padding: var(--space-3); line-height: var(--leading-normal); resize: 
 .stat {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   padding: var(--space-5);
 }
 .stat .k { font-size: var(--text-sm); color: var(--color-muted); }
@@ -327,7 +357,14 @@ textarea { padding: var(--space-3); line-height: var(--leading-normal); resize: 
 .copy-tbl td:first-child { width: 200px; }
 .copy-tbl .field-name { font-weight: var(--weight-semibold); color: var(--color-fg); font-size: var(--text-sm); }
 .copy-tbl .field-alias { color: var(--color-muted); font-size: var(--text-xs); margin-top: var(--space-1); font-weight: var(--weight-regular); }
-.copy-tbl .val { display: block; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-fg); overflow-wrap: anywhere; }
+.copy-tbl .val {
+  display: block;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--color-fg);
+  overflow-wrap: anywhere;
+}
 .copy-tbl details summary { cursor: pointer; color: var(--color-brand); font-size: var(--text-xs); margin-top: var(--space-2); }
 .copy-tbl details[open] summary { margin-bottom: var(--space-2); }
 
@@ -338,7 +375,7 @@ textarea { padding: var(--space-3); line-height: var(--leading-normal); resize: 
 .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-4); }
 .theme {
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   padding: var(--space-4);
   background: var(--color-surface-2);
   display: flex;
@@ -360,16 +397,36 @@ textarea { padding: var(--space-3); line-height: var(--leading-normal); resize: 
 mdui-text-field, mdui-select { width: 100%; }
 /* outlined 输入框用面板底色，别在卡片里再叠一层灰 */
 mdui-text-field::part(container), mdui-select::part(container) { background: var(--color-surface); }
-/* 按钮默认是 Material 的胶囊形，收到与输入框同一档圆角。
-   host 与内层都要设：host 的 overflow 会把内层圆角裁回胶囊 */
-mdui-button { border-radius: var(--radius-md); }
-mdui-button::part(button) { border-radius: var(--radius-md); }
 
-/* 侧栏导航 */
+/* 搜索框：M3 紧凑搜索形态，40dp 高、全圆角，与同排 40dp 按钮严格同高 */
+mdui-text-field.search { width: 260px; height: var(--control-height); }
+mdui-text-field.search::part(container) {
+  border-radius: var(--radius-full);
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+}
+mdui-text-field.search::part(input) {
+  padding: 8px 0;
+  line-height: 20px;
+}
+/* M3 常用按钮：40dp 高、全圆角胶囊。host 与内层都要设，
+   否则 host 的 overflow 会把内层圆角裁掉 */
+mdui-button { border-radius: var(--radius-full); }
+mdui-button::part(button) { border-radius: var(--radius-full); }
+
+/* 侧栏导航：选中底色画在 host 上，圆角必须同时落在 host 才能裁出胶囊 */
 .side mdui-list { background: transparent; padding: 0; }
-.side mdui-list-item { margin-bottom: 2px; }
-.side mdui-list-item::part(container) { border-radius: var(--radius-md); }
-.side mdui-list-item svg { width: 16px; height: 16px; display: block; }
+.side mdui-list-item {
+  margin-bottom: 2px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+.side mdui-list-item::part(container) {
+  border-radius: var(--radius-full);
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+}
+.side mdui-list-item svg { width: 24px; height: 24px; display: block; }
 
 /* 表格内的操作按钮不要撑行高 */
 .tbl mdui-button { margin-left: var(--space-2); }
@@ -437,7 +494,8 @@ mdui-dialog:not(.drawer)::part(panel) { min-width: min(480px, calc(100vw - 48px)
 
 /* 内容区纵向撑满：提交按钮才会落在抽屉底部而不是跟着表单高度浮在中间 */
 mdui-dialog::part(body) { overflow: auto; display: flex; flex-direction: column; }
-mdui-dialog form { display: flex; flex-direction: column; flex: 1; }
+/* 给浮动标签留出空间：body 顶部 overflow:auto 会裁掉首个输入框的 label */
+mdui-dialog form { display: flex; flex-direction: column; flex: 1; padding-top: var(--space-3); }
 
 /* 抽屉底部的操作条：始终贴在面板底部，字段再多也不用滚到底找保存 */
 .drawer-actions {

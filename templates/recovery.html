@@ -1,0 +1,47 @@
+{{template "head" .}}
+    {{if and .CaptchaEnabled (ne .RecoveryStep "confirm")}}<script src="{{.Prefix}}/portal-assets/altcha.min.js" defer></script>
+    <style>altcha-widget .altcha-footer{display:none}</style>{{end}}
+    <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
+    {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
+
+    {{if .Msg}}<div class="notice">{{.Msg}}</div>{{end}}
+    {{if .ErrMsg}}<div class="block">{{.ErrMsg}}</div>{{end}}
+
+    {{if eq .RecoveryStep "confirm"}}
+    <p class="hint">若该邮箱已注册，我们已发送 6 位验证码至您的邮箱，请在 15 分钟内输入验证码并设置新密码。</p>
+    <form action="{{.Prefix}}/recovery" method="post" novalidate>
+      {{template "csrf" .}}
+      <input type="hidden" name="step" value="confirm">
+      <div class="field">
+        <label class="label" for="f_email">邮箱</label>
+        <input class="input" id="f_email" type="email" name="email" value="{{.Email}}" autocomplete="email" required>
+      </div>
+      <div class="field">
+        <label class="label" for="f_code">验证码</label>
+        <input class="input" id="f_code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" autofocus required>
+      </div>
+      <div class="field">
+        <label class="label" for="f_password">新密码</label>
+        <input class="input" id="f_password" type="password" name="password" minlength="8" autocomplete="new-password" required>
+      </div>
+      <button class="btn" type="submit">重置密码</button>
+    </form>
+    {{else}}
+    <p class="hint">请输入注册邮箱，系统将发送验证码用于设置新密码。</p>
+    <form action="{{.Prefix}}/recovery" method="post" novalidate>
+      {{template "csrf" .}}
+      <input type="hidden" name="step" value="request">
+      <div class="field">
+        <label class="label" for="f_email">邮箱</label>
+        <input class="input" id="f_email" type="email" name="email" value="{{.Email}}" autocomplete="email" autofocus required>
+      </div>
+      {{if .CaptchaEnabled}}<div class="field"><altcha-widget challenge="{{.CaptchaChallenge}}" auto="onload"></altcha-widget></div>{{end}}
+      <button class="btn" type="submit">发送验证码</button>
+    </form>
+    {{end}}
+
+    <nav class="links">
+      <a href="{{.Prefix}}/login">返回登录</a>
+      {{if eq .RecoveryStep "confirm"}}<a href="{{.Prefix}}/recovery">重新获取验证码</a>{{end}}
+    </nav>
+{{template "foot" .}}

@@ -1,0 +1,5 @@
+{{/* 共享头像：有合法 picture 显示图片，否则显示首字母（昵称优先，回退邮箱）；加载失败自动回退。 */}}
+{{define "avatar"}}
+{{- $src := avatarURL . -}}
+<div class="avatar" aria-hidden="true">{{initial (or (trait . "name") (trait . "email"))}}{{if $src}}<img class="avatar-img" src="{{$src}}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">{{end}}</div>
+{{end}}

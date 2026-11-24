@@ -1,0 +1,69 @@
+{{template "head" .}}
+    {{if .CaptchaEnabled}}<script src="{{.Prefix}}/portal-assets/altcha.min.js" defer></script>
+    <style>altcha-widget .altcha-footer{display:none}</style>{{end}}
+    {{if and .PasskeyEnabled (not .Reauth)}}<script src="{{.Prefix}}/portal-assets/webauthn.js" defer></script>{{end}}
+    <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
+    {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
+
+    {{if and .SiteUninitialized (not .Reauth)}}
+    <div class="notice">
+      <b>当前站点尚未设置管理员。</b><br>
+      首个完成注册并登录的账号将自动成为站点所有者。
+    </div>
+    {{end}}
+
+    {{if .Msg}}<div class="notice">{{.Msg}}</div>{{end}}
+    {{if .ErrMsg}}<div class="block">{{.ErrMsg}}</div>{{end}}
+    {{if and .PasskeyEnabled (not .Reauth)}}<div id="wa-err" class="block" hidden></div>{{end}}
+
+    {{if and .SiteUninitialized (not .Reauth)}}
+    <a class="btn" href="{{.Prefix}}/registration{{if .AuthReqID}}?auth_req={{.AuthReqID}}{{end}}" style="display:grid;place-items:center;text-decoration:none">创建账号</a>
+    <details style="margin-top:18px">
+      <summary style="cursor:pointer; font-size:14px; font-weight:500; line-height:1.6">已有账号？展开登录表单</summary>
+      <div style="margin-top:16px">
+        <form action="{{.Prefix}}/login" method="post" novalidate>
+          {{template "csrf" .}}
+          {{if .AuthReqID}}<input type="hidden" name="auth_req" value="{{.AuthReqID}}">{{end}}
+          {{if .ReturnTo}}<input type="hidden" name="return_to" value="{{.ReturnTo}}">{{end}}
+          <div class="field">
+            <label class="label" for="f_email_uninit">邮箱</label>
+            <input class="input" id="f_email_uninit" type="email" name="email" value="{{.Email}}" autocomplete="username webauthn" required>
+          </div>
+          <div class="field">
+            <label class="label" for="f_password_uninit">密码</label>
+            <input class="input" id="f_password_uninit" type="password" name="password" autocomplete="current-password" required>
+          </div>
+          {{if .CaptchaEnabled}}<div class="field"><altcha-widget challenge="{{.CaptchaChallenge}}" auto="onload"></altcha-widget></div>{{end}}
+          <button class="btn" type="submit">登录</button>
+        </form>
+      </div>
+    </details>
+    {{else}}
+    <form action="{{.Prefix}}/login" method="post" novalidate>
+      {{template "csrf" .}}
+      {{if .AuthReqID}}<input type="hidden" name="auth_req" value="{{.AuthReqID}}">{{end}}
+      {{if .ReturnTo}}<input type="hidden" name="return_to" value="{{.ReturnTo}}">{{end}}
+      {{if .Reauth}}<input type="hidden" name="reauth" value="1">{{end}}
+      <div class="field">
+        <label class="label" for="f_email">邮箱</label>
+        <input class="input" id="f_email" type="email" name="email" value="{{.Email}}" autocomplete="{{if .Reauth}}username{{else}}username webauthn{{end}}" {{if .Reauth}}readonly{{else}}autofocus{{end}} required>
+      </div>
+      <div class="field">
+        <label class="label" for="f_password">密码</label>
+        <input class="input" id="f_password" type="password" name="password" autocomplete="current-password" {{if .Reauth}}autofocus{{end}} required>
+      </div>
+      {{if .CaptchaEnabled}}<div class="field"><altcha-widget challenge="{{.CaptchaChallenge}}" auto="onload"></altcha-widget></div>{{end}}
+      <button class="btn" type="submit">{{if .Reauth}}确认身份{{else}}登录{{end}}</button>
+    </form>
+    {{if and .PasskeyEnabled (not .Reauth)}}
+    <button type="button" class="btn ghost" id="btn-passkey-login"
+      data-prefix="{{.Prefix}}" data-csrf="{{.CSRF}}" data-auth-req="{{.AuthReqID}}" data-return-to="{{.ReturnTo}}"
+      style="margin-top:10px" hidden>使用通行密钥登录</button>
+    {{end}}
+    {{end}}
+
+    <nav class="links">
+      {{if and (not .Reauth) (or .RegistrationEnabled .SiteUninitialized) (not .SiteUninitialized)}}<a href="{{.Prefix}}/registration{{if .AuthReqID}}?auth_req={{.AuthReqID}}{{end}}">创建账号</a>{{end}}
+      {{if not .Reauth}}<a href="{{.Prefix}}/recovery">忘记密码</a>{{else}}<a href="{{.Prefix}}/settings">返回账户设置</a>{{end}}
+    </nav>
+{{template "foot" .}}

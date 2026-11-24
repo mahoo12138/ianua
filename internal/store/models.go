@@ -1,0 +1,175 @@
+package store
+
+import "time"
+
+type User struct {
+	ID              string
+	Email           string
+	Name            string
+	Picture         string
+	PasswordHash    string
+	State           string // "active" | "inactive"
+	EmailVerifiedAt *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type Session struct {
+	ID                string
+	UserID            string
+	TokenHash         string
+	AAL               string // "aal1" | "aal2"
+	AMR               []string
+	AuthenticatedAt   time.Time
+	ReauthenticatedAt time.Time
+	ExpiresAt         time.Time
+	IP                string
+	UserAgent         string
+	CreatedAt         time.Time
+}
+
+type OneTimeCode struct {
+	ID        string
+	UserID    string
+	Purpose   string // "recovery" | "verification"
+	Email     string
+	CodeHash  string
+	Attempts  int
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type OIDCClient struct {
+	ClientID                string
+	ClientName              string
+	ClientSecretHash        string
+	RedirectURIs            []string
+	PostLogoutRedirectURIs  []string
+	GrantTypes              []string
+	ResponseTypes           []string
+	Scope                   string
+	TokenEndpointAuthMethod string // "client_secret_basic" | "client_secret_post" | "none"
+	SkipConsent             bool
+	Theme                   string
+	ClientURI               string
+	LogoURI                 string
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+}
+
+type OIDCKey struct {
+	ID            string
+	Algorithm     string
+	PrivatePEMEnc []byte
+	PublicJWKJSON string
+	Status        string // "active" | "verify_only"
+	CreatedAt     time.Time
+}
+
+type OIDCAuthRequest struct {
+	ID            string
+	ClientID      string
+	RedirectURI   string
+	State         string
+	Nonce         string
+	ResponseType  string
+	ResponseMode  string
+	Scopes        []string
+	Audience      []string
+	CodeChallenge string
+	CodeMethod    string
+	Prompt        []string
+	MaxAge        *uint
+	UserID        string
+	SessionID     string
+	AuthTime      time.Time
+	AMR           []string
+	ACR           string
+	Done          bool
+	ConsentDone   bool
+	CodeHash      string
+	CodeUsed      bool
+	ExpiresAt     time.Time
+	CreatedAt     time.Time
+}
+
+type OIDCToken struct {
+	ID        string
+	TokenHash string
+	Kind      string // "access" | "refresh"
+	FamilyID  string
+	ClientID  string
+	UserID    string
+	Scopes    []string
+	Audience  []string
+	AMR       []string
+	AuthTime  time.Time
+	Revoked   bool
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+type MailLog struct {
+	ID           string
+	Recipient    string
+	TemplateType string
+	Subject      string
+	Status       string // "sent" | "failed"
+	ErrorMsg     string
+	CreatedAt    time.Time
+}
+
+type MFAChallenge struct {
+	ID        string
+	UserID    string
+	TokenHash string
+	ReturnTo  string
+	OIDCReqID string
+	Attempts  int
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+type UserTOTP struct {
+	UserID       string
+	SecretEnc    []byte
+	Verified     bool
+	LastUsedStep int64
+	CreatedAt    time.Time
+}
+
+type RecoveryCode struct {
+	ID        string
+	UserID    string
+	CodeHash  string
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type WebAuthnCredential struct {
+	ID             string
+	UserID         string
+	Kind           string // "passkey" | "webauthn"
+	Name           string
+	CredentialID   []byte
+	PublicKey      []byte
+	Attestation    string
+	AAGUID         []byte
+	SignCount      uint32
+	CloneWarning   bool
+	BackupEligible bool
+	BackupState    bool
+	Transports     []string
+	CreatedAt      time.Time
+	LastUsedAt     *time.Time
+}
+
+type WebAuthnChallenge struct {
+	ID          string
+	Purpose     string
+	UserID      string
+	SessionJSON string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+}

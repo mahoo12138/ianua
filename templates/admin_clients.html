@@ -2,11 +2,11 @@
     <section class="panel">
       <div class="panel-h">
         <form method="get" action="{{.Prefix}}/admin/clients" class="row">
-          <mdui-text-field name="q" value="{{.Query}}" placeholder="搜索应用" variant="outlined" style="width:260px"></mdui-text-field>
+          <mdui-text-field class="search" name="q" value="{{.Query}}" placeholder="搜索应用" variant="outlined"></mdui-text-field>
           <mdui-button variant="text" type="submit">搜索</mdui-button>
           {{if .Query}}<mdui-button variant="text" href="{{.Prefix}}/admin/clients">清除</mdui-button>{{end}}
         </form>
-        <mdui-button variant="filled" data-open="new-client">接入新应用</mdui-button>
+        <mdui-button variant="filled" data-open="new-client">创建应用</mdui-button>
       </div>
       {{if .Clients}}
       <div class="scroll">
@@ -27,11 +27,11 @@
                 {{if eq .TokenEndpointAuthMethod "none"}}
                   <span class="tag">公共 + PKCE</span>
                 {{else if eq .TokenEndpointAuthMethod "client_secret_post"}}
-                  <span class="tag plain">机密 · post</span>
+                  <span class="tag plain">机密（POST）</span>
                 {{else}}
-                  <span class="tag plain">机密 · basic</span>
+                  <span class="tag plain">机密（Basic）</span>
                 {{end}}
-                {{if .SkipConsent}}<span class="tag plain">免同意</span>{{end}}
+                {{if .SkipConsent}}<span class="tag plain">跳过同意</span>{{end}}
               </td>
               <td class="id">{{fmtTime .CreatedAt}}</td>
             </tr>
@@ -40,17 +40,17 @@
         </table>
       </div>
       {{else}}
-      <div class="empty">{{if .Query}}没有匹配「{{.Query}}」的应用{{else}}还没有接入应用{{end}}</div>
+      <div class="empty">{{if .Query}}未找到匹配「{{.Query}}」的应用{{else}}暂无接入应用{{end}}</div>
       {{end}}
     </section>
 
-    <mdui-dialog class="drawer" id="new-client" headline="接入新应用" {{if eq .OpenPanel "new-client"}}open{{end}}>
+    <mdui-dialog class="drawer" id="new-client" headline="创建应用" {{if eq .OpenPanel "new-client"}}open{{end}}>
       <form method="post" action="{{.Prefix}}/admin/clients">
         {{template "csrf" .}}
         {{template "client_form_fields" .}}
         <div class="drawer-actions">
           <mdui-button variant="text" type="button" data-close="new-client">取消</mdui-button>
-          <mdui-button variant="filled" type="submit">创建</mdui-button>
+          <mdui-button variant="filled" type="submit">创建应用</mdui-button>
         </div>
       </form>
     </mdui-dialog>

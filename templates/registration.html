@@ -1,0 +1,47 @@
+{{template "head" .}}
+    {{if .CaptchaEnabled}}<script src="{{.Prefix}}/portal-assets/altcha.min.js" defer></script>
+    <style>altcha-widget .altcha-footer{display:none}</style>{{end}}
+    <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
+    {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
+
+    {{if .SiteUninitialized}}
+    <div class="notice">
+      <b>当前站点尚未设置管理员。</b><br>
+      首个完成注册并登录的账号将自动成为站点所有者。
+    </div>
+    {{end}}
+
+    {{if .ErrMsg}}<div class="block">{{.ErrMsg}}</div>{{end}}
+
+    {{if and (not .RegistrationEnabled) (not .SiteUninitialized)}}
+    <div class="block">当前站点已关闭自助注册，请联系管理员创建账号。</div>
+    {{else}}
+    <p class="hint">邮箱将作为登录账号，设置密码即可完成注册。</p>
+    <form action="{{.Prefix}}/registration" method="post" novalidate>
+      {{template "csrf" .}}
+      {{if .AuthReqID}}<input type="hidden" name="auth_req" value="{{.AuthReqID}}">{{end}}
+      {{if .ReturnTo}}<input type="hidden" name="return_to" value="{{.ReturnTo}}">{{end}}
+      <div class="field">
+        <label class="label" for="f_email">邮箱</label>
+        <input class="input" id="f_email" type="email" name="email" value="{{.Email}}" autocomplete="email" autofocus required>
+      </div>
+      <div class="field">
+        <label class="label" for="f_name">昵称（可选）</label>
+        <input class="input" id="f_name" type="text" name="name" value="{{.Name}}" maxlength="64" autocomplete="nickname">
+      </div>
+      <div class="field">
+        <label class="label" for="f_password">密码</label>
+        <input class="input" id="f_password" type="password" name="password" minlength="8" autocomplete="new-password" required>
+        <p class="note">至少 8 个字符。</p>
+      </div>
+      {{if .CaptchaEnabled}}<div class="field"><altcha-widget challenge="{{.CaptchaChallenge}}" auto="onload"></altcha-widget></div>{{end}}
+      <button class="btn" type="submit">创建账号</button>
+    </form>
+    {{end}}
+
+    {{if not .SiteUninitialized}}
+    <nav class="links">
+      <a href="{{.Prefix}}/login{{if .AuthReqID}}?auth_req={{.AuthReqID}}{{end}}">已有账号，前往登录</a>
+    </nav>
+    {{end}}
+{{template "foot" .}}

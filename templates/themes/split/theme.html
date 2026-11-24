@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="robots" content="noindex, nofollow">
-<title>{{.Title}} · mahoo id</title>
+<title>{{.Title}} · {{.SiteName}}</title>
 <style>
 :root{
   --bg:#f6f8fb; --bg2:#eff3f8; --card:#ffffff; --card-2:#fafbfd; --line:#e3e8f0;
@@ -19,7 +19,7 @@
 html,body{height:100%}
 body{
   margin:0; color:var(--fg); background:var(--bg);
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Source Han Sans SC","WenQuanYi Micro Hei",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
   font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased;
 }
 /* 分屏：左侧品牌叙事区，右侧表单区；窄屏时左栏折叠成顶栏 */
@@ -100,6 +100,10 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
   padding:11px 13px; border-radius:10px; font-size:13.5px; margin-bottom:16px;
   background:var(--err-bg); color:var(--err); border-left:3px solid var(--err);
 }
+.notice{
+  padding:11px 13px; border-radius:10px; font-size:13px; line-height:1.6; margin:0 0 16px;
+  background:var(--brand-soft); color:var(--fg); border-left:3px solid var(--brand);
+}
 .links{display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:20px; padding-top:16px; border-top:1px solid var(--line)}
 .links a{font-size:13.5px; color:var(--brand); text-decoration:none}
 .links a:hover{text-decoration:underline}
@@ -112,9 +116,11 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
 .qr img{width:172px; height:172px; padding:8px; background:#fff; border-radius:10px; display:block; margin:0 auto}
 .ident{display:flex; align-items:center; gap:12px; padding:13px; border:1px solid var(--line); border-radius:12px; background:var(--card-2); margin-bottom:18px}
 .avatar{
+  position:relative; overflow:hidden;
   width:38px; height:38px; flex:0 0 38px; border-radius:50%; display:grid; place-items:center;
   background:var(--brand-soft); color:var(--brand); font-weight:700; font-size:15px; text-transform:uppercase;
 }
+.avatar-img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover}
 .ident .n{font-size:14.5px; font-weight:600}
 .ident .e{font-size:12.5px; color:var(--muted); word-break:break-all}
 .foot{margin-top:22px; font-size:12px; color:var(--muted); text-align:center; line-height:1.7; overflow-wrap:anywhere}
@@ -140,27 +146,27 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
         <ellipse cx="16" cy="16" rx="13" ry="5.6" fill="none" stroke="currentColor" stroke-width="1.3" opacity=".5" transform="rotate(-26 16 16)"/>
         <circle cx="27.4" cy="8.8" r="1.9" fill="currentColor" opacity=".85"/>
       </svg>
-      <span class="wordmark">mahoo <b>id</b></span>
+      <span class="wordmark"><b>{{.SiteName}}</b></span>
     </div>
     <div class="hero-main">
-      <h2>一个账号，<br>通达所有服务</h2>
-      <p>mahoo12138.cn 的统一身份入口，登录一次即可访问你的全部自托管应用。</p>
+      <h2>一个账号，<br>访问所有服务</h2>
+      <p>{{.SiteName}} 的统一身份入口，登录一次即可访问全部自托管应用。</p>
       <ul class="feats">
         <li>
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="8.5" width="12" height="8.5" rx="2"/><path d="M6.5 8.5V6a3.5 3.5 0 0 1 7 0v2.5"/></svg>
-          通行密钥、密码、邮箱验证码多种登录方式
+          支持通行密钥与密码等多种登录方式
         </li>
         <li>
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 3.2 4.4 3.2 7S12.2 15 10 17M10 3C7.8 5 6.8 7.4 6.8 10S7.8 15 10 17"/></svg>
-          单点登录，已授权的应用一键直达
+          单点登录，已授权应用可直接访问
         </li>
         <li>
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2.5 3.5 5.5v4c0 4 2.8 6.9 6.5 8 3.7-1.1 6.5-4 6.5-8v-4z"/></svg>
-          邮箱验证码找回，不惧遗忘密码
+          支持邮箱验证码找回密码
         </li>
       </ul>
     </div>
-    <div class="hero-foot">© mahoo12138.cn · 统一身份认证</div>
+    <div class="hero-foot">© {{.SiteName}} · 统一身份认证</div>
   </aside>
   <main class="pane">
     <div class="wrap">
@@ -168,7 +174,7 @@ h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
 {{end}}
 
 {{define "foot"}}
-    <p class="foot">mahoo12138.cn 统一身份认证</p>
+    <p class="foot">{{.SiteName}} 统一身份认证</p>
       </div>
     </div>
   </main>

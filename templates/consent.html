@@ -4,7 +4,7 @@
 
     {{if .Identity}}
     <div class="ident">
-      <div class="avatar">{{initial .Identity.email}}</div>
+      {{template "avatar" .Identity}}
       <div>
         <div class="n">{{displayName .Identity}}</div>
         <div class="e">{{.Identity.email}}</div>
@@ -12,7 +12,7 @@
     </div>
     {{end}}
 
-    <p class="hint"><b>{{.ClientName}}</b> 请求访问下面这些信息：</p>
+    <p class="hint"><b>{{.ClientName}}</b> 请求访问以下信息：</p>
     <ul class="scopes">
       {{range .Scopes}}
       <li>
@@ -25,7 +25,9 @@
       {{end}}
     </ul>
 
-    <form method="post">
+    <form method="post" action="{{.Prefix}}/consent">
+      {{template "csrf" .}}
+      <input type="hidden" name="auth_req" value="{{.AuthReqID}}">
       <div class="row">
         <button class="btn ghost" type="submit" name="decision" value="reject">拒绝</button>
         <button class="btn" type="submit" name="decision" value="accept">允许</button>

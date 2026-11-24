@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1
 #
-# 只打包已编译好的二进制，供 ./build.sh 使用。
-# 目的：本机交叉编译（2 秒）替代拉取 golang 镜像（250MB+ 构建缓存）。
-# 用法：build.sh 会先产出 ./ianua，然后 docker build -f Dockerfile.prebuilt .
+# 只打包已编译好的二进制 + CA 根证书，供 ./build.sh 使用。
+
+FROM alpine:3.21 AS certs
+RUN apk add --no-cache ca-certificates
 
 FROM scratch
 
+COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY ianua /ianua
-# /data 供主题选择等本地状态挂卷；build.sh 会先备好属主标记目录
 COPY --chown=10001:10001 .dockdata /data
 
 USER 10001:10001

@@ -1,0 +1,607 @@
+{{template "head" .}}
+<script src="{{.Prefix}}/portal-assets/webauthn.js" defer></script>
+<style>
+.settings-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 18px;padding:2px 0 4px}
+.stab{flex:0 0 auto;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;letter-spacing:.01em;
+  padding:6px 12px;border-radius:999px;background:transparent;color:var(--fg2,var(--md-on-surface-variant,#5f6368))}
+.stab:hover{color:var(--fg,var(--md-on-surface,#222))}
+.stab[aria-selected=true]{background:var(--btn-bg,var(--md-primary,#3869ad));color:var(--btn-fg,var(--md-on-primary,#fff))}
+.stab:focus-visible{outline:2px solid var(--ring,var(--md-primary,#3869ad));outline-offset:2px}
+.stpanel[hidden]{display:none}
+.stpanel{min-height:240px}
+@media (prefers-reduced-motion: no-preference){
+  .stpanel{animation:stfade .16s ease}
+  @keyframes stfade{from{opacity:0;transform:translateY(3px)}}
+}
+.totp-setup{display:flex;flex-direction:column;gap:14px}
+.totp-qr-wrap{display:flex;flex-direction:column;align-items:center;gap:10px}
+.totp-qr-form{margin:0}
+.totp-qr-btn{
+  position:relative;width:140px;height:140px;padding:4px;margin:0;border:0;
+  background:#fff;border-radius:10px;box-sizing:border-box;
+  display:grid;place-items:center;cursor:pointer;overflow:hidden;
+}
+.totp-qr-btn img{width:100%;height:100%;display:block;object-fit:contain}
+.totp-qr-mask{
+  position:absolute;inset:0;display:grid;place-items:center;
+  background:rgba(0,0,0,.52);color:#fff;opacity:0;transition:opacity .15s ease;
+}
+.totp-qr-btn:hover .totp-qr-mask,
+.totp-qr-btn:focus-visible .totp-qr-mask{opacity:1}
+.totp-qr-btn:focus-visible{outline:2px solid var(--ring,var(--md-primary,#3869ad));outline-offset:2px}
+.totp-secret{
+  display:inline-flex;align-items:center;justify-content:center;
+  cursor:pointer;font:inherit;padding:5px 12px;border:0;border-radius:999px;
+  background:rgba(128,128,128,.1);color:var(--fg2,var(--md-on-surface-variant,#5f6368));
+  transition:background .15s ease,color .15s ease;
+}
+.totp-secret:hover{background:rgba(128,128,128,.18);color:var(--fg,var(--md-on-surface,#222))}
+.totp-secret-tip{font-size:12.5px;line-height:1.4}
+.totp-secret.copied .totp-secret-tip{color:var(--ok,var(--grass,var(--md-success,#1b6b4d)));font-weight:600}
+.totp-actions{display:flex;flex-direction:column;gap:10px}
+.totp-status{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 16px;border-radius:14px;margin-bottom:16px;
+  background:rgba(27,107,77,.12);color:var(--fg,var(--md-on-surface,#222));
+  font-size:13.5px;line-height:1.5;
+}
+.totp-status b{color:var(--ok,var(--grass,var(--md-success,#1b6b4d)))}
+.grp-block .grp{margin-top:0;padding-top:0;border-top:0}
+.grp-block + .grp-block{margin-top:26px}
+.grp-block + .grp-block .grp{
+  margin-top:0;padding-top:18px;
+  border-top:1px solid var(--line,var(--md-outline-variant,#c4c6d0));
+}
+.flash-msg{max-width:420px;margin:0 auto 14px;padding:10px 14px;border-radius:12px;font-size:13.5px}
+.flash-msg.ok{background:rgba(27,107,77,.14);color:var(--ok,var(--grass,var(--md-success,#1b6b4d)))}
+.flash-msg.err{background:rgba(186,26,26,.14);color:var(--err,var(--md-error,#ba1a1a))}
+.avatar-mgr{display:flex;align-items:center;gap:16px;margin:2px 0 14px}
+.avatar-form{display:inline-block}
+.avatar-btn{display:inline-block;cursor:pointer;position:relative}
+.avatar-btn .avatar::after{
+  content:"更换";position:absolute;inset:0;display:grid;place-items:center;
+  border-radius:50%;background:rgba(0,0,0,.42);color:#fff;
+  font-size:10.5px;font-weight:600;letter-spacing:.04em;
+  opacity:0;transition:opacity .15s ease;
+}
+.avatar-btn:hover .avatar::after,
+.avatar-btn:focus-within .avatar::after{opacity:1}
+.avatar-btn input[type=file]{
+  position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)
+}
+.avatar-meta{font-size:13px;color:var(--fg2,var(--md-on-surface-variant,#5f6368));line-height:1.6}
+.avatar-act{
+  background:none;border:0;padding:0;font:inherit;font-size:12.5px;cursor:pointer;
+  color:var(--fg2,var(--md-on-surface-variant,#5f6368));text-decoration:underline
+}
+.avatar-act:hover{color:var(--fg,var(--md-on-surface,#222))}
+dialog.pdlg{
+  width:min(400px, calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);
+  margin:auto;padding:0;overflow:auto;
+  border:1px solid var(--line,transparent);
+  border-radius:var(--md-shape-xl,20px);
+  background:var(--md-surface-container-lowest,var(--card,#fff));
+  color:var(--md-on-surface,var(--fg,#191c20));
+  box-shadow:var(--md-shadow,var(--shadow,0 24px 64px -16px rgba(0,0,0,.35)));
+  -webkit-backdrop-filter:blur(22px) saturate(150%);backdrop-filter:blur(22px) saturate(150%);
+}
+dialog.pdlg::backdrop{
+  background:rgba(15,20,32,.52);
+  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+}
+dialog.pdlg:not([open]){display:none}
+@media (prefers-reduced-motion: no-preference){
+  dialog.pdlg[open]{animation:pdlgin .16s ease}
+  @keyframes pdlgin{from{opacity:0;transform:translateY(6px) scale(.98)}}
+}
+.pdlg-inner{padding:24px}
+.pdlg-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}
+.pdlg-title{margin:0;font-size:18px;font-weight:600;line-height:1.3}
+.pdlg-close{
+  flex:none;width:32px;height:32px;border:0;border-radius:999px;cursor:pointer;
+  background:transparent;color:var(--fg2,var(--md-on-surface-variant,#5f6368));
+  font:inherit;font-size:20px;line-height:1;display:grid;place-items:center;
+}
+.pdlg-close:hover{
+  background:var(--md-surface-container-high,var(--brand-soft,rgba(127,127,127,.14)));
+  color:var(--fg,var(--md-on-surface,inherit));
+}
+.pdlg-close:focus-visible{outline:2px solid var(--ring,var(--md-primary,#3869ad));outline-offset:2px}
+.pdlg-desc{
+  margin:0 0 18px;font-size:13.5px;line-height:1.6;
+  color:var(--muted,var(--fg2,var(--md-on-surface-variant,#5f6368)));
+}
+.pdlg-act{display:flex;gap:10px;margin-top:18px}
+.pdlg-act .btn{flex:1}
+</style>
+    <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
+    {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
+
+    {{if .Msg}}<div class="flash-msg ok" role="status">{{.Msg}}</div>{{end}}
+    {{if .ErrMsg}}<div class="flash-msg err" role="alert">{{.ErrMsg}}</div>{{end}}
+    <div id="settings-flash" class="flash-msg ok" role="status" hidden></div>
+
+    {{$tab := .SettingsTab}}
+    {{if not $tab}}{{$tab = "profile"}}{{end}}
+
+    {{if and .S3Enabled .Identity}}
+    <form id="avatar-upload" class="avatar-form" action="{{.Prefix}}/avatar" method="post" enctype="multipart/form-data">
+      {{template "csrf" .}}
+    </form>
+    <form id="avatar-remove" action="{{.Prefix}}/avatar/remove" method="post">
+      {{template "csrf" .}}
+    </form>
+    {{end}}
+
+    <div class="settings-tabs" role="tablist" aria-label="设置分区">
+      <button class="stab" type="button" role="tab" id="tab-profile"
+        aria-controls="panel-profile" aria-selected="{{if eq $tab "profile"}}true{{else}}false{{end}}">个人资料</button>
+      <button class="stab" type="button" role="tab" id="tab-password"
+        aria-controls="panel-password" aria-selected="{{if eq $tab "password"}}true{{else}}false{{end}}">登录密码</button>
+      <button class="stab" type="button" role="tab" id="tab-mfa"
+        aria-controls="panel-mfa" aria-selected="{{if eq $tab "mfa"}}true{{else}}false{{end}}">两步验证</button>
+      <button class="stab" type="button" role="tab" id="tab-webauthn"
+        aria-controls="panel-webauthn" aria-selected="{{if eq $tab "webauthn"}}true{{else}}false{{end}}">通行密钥</button>
+    </div>
+
+    <section class="stpanel" id="panel-profile" role="tabpanel" aria-labelledby="tab-profile"{{if ne $tab "profile"}} hidden{{end}}>
+      {{if and .S3Enabled .Identity}}
+      <div class="avatar-mgr">
+        <label class="avatar-btn" title="更换头像">
+          {{template "avatar" .Identity}}
+          <input type="file" name="file" form="avatar-upload" accept="image/jpeg,image/png,image/webp,image/gif">
+        </label>
+        <div class="avatar-meta">
+          <div>点击头像{{if avatarURL .Identity}}更换{{else}}上传{{end}}</div>
+          {{if avatarURL .Identity}}
+          <button type="submit" form="avatar-remove" class="avatar-act">移除头像</button>
+          {{end}}
+        </div>
+      </div>
+      {{end}}
+
+      <form action="{{.Prefix}}/settings/profile" method="post" novalidate>
+        {{template "csrf" .}}
+        <div class="field">
+          <label class="label" for="f_email">邮箱</label>
+          <input class="input" id="f_email" type="email" name="email" value="{{.Email}}" autocomplete="email" required>
+        </div>
+        <div class="field">
+          <label class="label" for="f_name">昵称</label>
+          <input class="input" id="f_name" type="text" name="name" value="{{.Name}}" maxlength="64" placeholder="留空则展示邮箱">
+        </div>
+        {{if not .S3Enabled}}
+        <div class="field">
+          <label class="label" for="f_picture">头像链接（可选）</label>
+          <input class="input" id="f_picture" type="url" name="picture" value="{{trait .Identity "picture"}}" maxlength="512" placeholder="https://example.com/avatar.png">
+        </div>
+        {{end}}
+        <button class="btn" type="submit">保存资料</button>
+      </form>
+    </section>
+
+    <section class="stpanel" id="panel-password" role="tabpanel" aria-labelledby="tab-password"{{if ne $tab "password"}} hidden{{end}}>
+      <form action="{{.Prefix}}/settings/password" method="post" novalidate>
+        {{template "csrf" .}}
+        <div class="field">
+          <label class="label" for="f_cur_pw">当前密码</label>
+          <input class="input" id="f_cur_pw" type="password" name="current_password" autocomplete="current-password" required>
+        </div>
+        <div class="field">
+          <label class="label" for="f_new_pw">新密码</label>
+          <input class="input" id="f_new_pw" type="password" name="new_password" minlength="8" autocomplete="new-password" required>
+          <p class="note">至少 8 位，保存后其他设备需重新登录</p>
+        </div>
+        <button class="btn" type="submit">更新密码</button>
+      </form>
+    </section>
+
+    <section class="stpanel" role="tabpanel" id="panel-mfa" aria-labelledby="tab-mfa"{{if ne $tab "mfa"}} hidden{{end}}>
+      {{if .NewRecoveryCodes}}
+      <div class="notice" style="margin-bottom:16px">
+        <b>请保存备用恢复码（仅展示一次）：</b>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;margin-top:8px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;font-weight:600">
+          {{range .NewRecoveryCodes}}<code>{{.}}</code>{{end}}
+        </div>
+      </div>
+      {{end}}
+
+      <div class="notice" data-reauth-notice style="margin-bottom:16px"{{if .Privileged}} hidden{{end}}>
+        敏感操作，需先验证当前密码。
+        <a href="{{.Prefix}}/login?reauth=1&return_to={{.Prefix}}/settings%3Ftab%3Dmfa" data-open-reauth="mfa" style="font-weight:600;margin-left:6px">验证身份</a>
+      </div>
+
+      {{if .TOTPEnabled}}
+      <div class="totp-status">
+        <span>身份验证器（TOTP）</span>
+        <span><b>已开启</b> · 剩余 {{.RecoveryCodesLeft}} 条恢复码</span>
+      </div>
+      <div class="totp-actions">
+        <form action="{{.Prefix}}/settings/totp/recovery-codes" method="post" data-requires-reauth="1">
+          {{template "csrf" .}}
+          <button class="btn" type="submit">重新生成恢复码</button>
+        </form>
+        <form action="{{.Prefix}}/settings/totp/disable" method="post" data-requires-reauth="1">
+          {{template "csrf" .}}
+          <button class="btn ghost" type="submit">关闭验证器</button>
+        </form>
+      </div>
+      {{else if .TOTPPending}}
+      <div class="totp-setup">
+        <div class="totp-qr-wrap">
+          {{if .TOTPQRDataURI}}
+          <form class="totp-qr-form" action="{{.Prefix}}/settings/totp/begin" method="post" data-requires-reauth="1">
+            {{template "csrf" .}}
+            <button type="submit" class="totp-qr-btn" title="刷新密钥" aria-label="刷新密钥">
+              <img src="{{.TOTPQRDataURI}}" alt="TOTP 二维码">
+              <span class="totp-qr-mask" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                  <polyline points="21 3 21 9 15 9"/>
+                </svg>
+              </span>
+            </button>
+          </form>
+          {{end}}
+          <button type="button" class="totp-secret" data-secret="{{.TOTPSecret}}" title="点击复制密钥">
+            <span class="totp-secret-tip" data-tip="扫码或点击复制密钥">扫码或点击复制密钥</span>
+          </button>
+        </div>
+        <form action="{{.Prefix}}/settings/totp/confirm" method="post" data-requires-reauth="1">
+          {{template "csrf" .}}
+          <div class="field">
+            <label class="label" for="f_totp_confirm">6 位动态码</label>
+            <input class="input" id="f_totp_confirm" type="text" name="code" inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code" placeholder="输入验证器上的 6 位数字" required>
+          </div>
+          <button class="btn" type="submit">确认启用</button>
+        </form>
+      </div>
+      {{else}}
+      <p class="sub" style="margin-bottom:16px">
+        开启后登录需额外输入 6 位动态码，并生成 10 条一次性恢复码。
+      </p>
+      <form action="{{.Prefix}}/settings/totp/begin" method="post" data-requires-reauth="1">
+        {{template "csrf" .}}
+        <button class="btn" type="submit">开启身份验证器</button>
+      </form>
+      {{end}}
+    </section>
+
+    <section class="stpanel" role="tabpanel" id="panel-webauthn" aria-labelledby="tab-webauthn"{{if ne $tab "webauthn"}} hidden{{end}}>
+      <div class="notice" data-reauth-notice style="margin-bottom:16px"{{if .Privileged}} hidden{{end}}>
+        敏感操作，需先验证当前密码。
+        <a href="{{.Prefix}}/login?reauth=1&return_to={{.Prefix}}/settings%3Ftab%3Dwebauthn" data-open-reauth="webauthn" style="font-weight:600;margin-left:6px">验证身份</a>
+      </div>
+      <div id="wa-err" class="block" hidden></div>
+
+      <div class="grp-block">
+        <div class="grp">
+          <h3 style="margin:0 0 6px;font-size:15px">通行密钥（Passkey）</h3>
+          <p class="sub" style="margin:0 0 12px">面容、指纹或系统密钥库无密码登录。</p>
+          {{range .Passkeys}}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line,var(--md-outline-variant,#e0e2ec))">
+            <div>
+              <div style="font-weight:600;font-size:14px">{{.Name}}{{if .CloneWarning}} <span class="block" style="display:inline;padding:2px 6px;font-size:11px">异常</span>{{end}}</div>
+              <div style="font-size:12px;opacity:.75">添加于 {{fmtTime .CreatedAt}}{{if .LastUsedAt}} · 最近使用 {{fmtTime .LastUsedAt}}{{end}}</div>
+            </div>
+            <form action="{{$.Prefix}}/settings/webauthn/{{.ID}}/delete" method="post" data-requires-reauth="1">
+              {{template "csrf" $}}
+              <button class="btn ghost" type="submit" style="padding:6px 12px;font-size:12.5px">移除</button>
+            </form>
+          </div>
+          {{else}}
+          <p class="sub" style="margin:0 0 12px">尚未添加通行密钥。</p>
+          {{end}}
+          <button type="button" class="btn" style="margin-top:12px" data-wa-open="passkey">添加通行密钥</button>
+        </div>
+      </div>
+
+      <div class="grp-block">
+        <div class="grp">
+          <h3 style="margin:0 0 6px;font-size:15px">硬件安全密钥（FIDO2）</h3>
+          <p class="sub" style="margin:0 0 12px">密码登录时作为第二重验证。</p>
+          {{range .SecurityKeys}}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line,var(--md-outline-variant,#e0e2ec))">
+            <div>
+              <div style="font-weight:600;font-size:14px">{{.Name}}{{if .CloneWarning}} <span class="block" style="display:inline;padding:2px 6px;font-size:11px">异常</span>{{end}}</div>
+              <div style="font-size:12px;opacity:.75">添加于 {{fmtTime .CreatedAt}}{{if .LastUsedAt}} · 最近使用 {{fmtTime .LastUsedAt}}{{end}}</div>
+            </div>
+            <form action="{{$.Prefix}}/settings/webauthn/{{.ID}}/delete" method="post" data-requires-reauth="1">
+              {{template "csrf" $}}
+              <button class="btn ghost" type="submit" style="padding:6px 12px;font-size:12.5px">移除</button>
+            </form>
+          </div>
+          {{else}}
+          <p class="sub" style="margin:0 0 12px">尚未添加硬件安全密钥。</p>
+          {{end}}
+          <button type="button" class="btn ghost" style="margin-top:12px" data-wa-open="webauthn">添加安全密钥</button>
+        </div>
+      </div>
+    </section>
+
+    <dialog id="dlg-reauth" class="pdlg" aria-labelledby="dlg-reauth-title"
+      data-prefix="{{.Prefix}}" data-csrf="{{.CSRF}}" data-privileged="{{if .Privileged}}1{{else}}0{{end}}">
+      <div class="pdlg-inner">
+        <div class="pdlg-h">
+          <h2 class="pdlg-title" id="dlg-reauth-title">验证身份</h2>
+          <button type="button" class="pdlg-close" data-dlg-close aria-label="关闭">&times;</button>
+        </div>
+        <p class="pdlg-desc">敏感操作需先确认当前密码，验证通过后 15 分钟内有效。</p>
+        <div id="reauth-err" class="block" hidden></div>
+        <form id="reauth-form" novalidate>
+          <input type="text" name="email" value="{{.Email}}" autocomplete="username" hidden aria-hidden="true">
+          <div class="field">
+            <label class="label" for="f_reauth_pw">当前密码</label>
+            <input class="input" id="f_reauth_pw" type="password" name="password" autocomplete="current-password" required>
+          </div>
+          <div class="pdlg-act">
+            <button type="button" class="btn ghost" data-dlg-close>取消</button>
+            <button type="submit" class="btn" id="btn-reauth-submit">确认验证</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="dlg-wa-add" class="pdlg" aria-labelledby="dlg-wa-title"
+      data-prefix="{{.Prefix}}" data-csrf="{{.CSRF}}">
+      <div class="pdlg-inner">
+        <div class="pdlg-h">
+          <h2 class="pdlg-title" id="dlg-wa-title">添加通行密钥</h2>
+          <button type="button" class="pdlg-close" data-dlg-close aria-label="关闭">&times;</button>
+        </div>
+        <p class="pdlg-desc" id="dlg-wa-desc">为即将绑定的面容、指纹或系统密钥库设置一个便于识别的名称。</p>
+        <div id="wa-dlg-err" class="block" hidden></div>
+        <form id="wa-add-form" data-kind="passkey" novalidate>
+          <div class="field">
+            <label class="label" id="lbl-wa-name" for="f_wa_name">设备名称（可选）</label>
+            <input class="input" id="f_wa_name" type="text" maxlength="64" placeholder="例如 MacBook Touch ID" autocomplete="off">
+          </div>
+          <div class="pdlg-act">
+            <button type="button" class="btn ghost" data-dlg-close>取消</button>
+            <button type="submit" class="btn" id="btn-wa-submit">继续添加</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <script>
+    (function () {
+      var tabs = [].slice.call(document.querySelectorAll('.settings-tabs [role=tab]'));
+      var panels = [].slice.call(document.querySelectorAll('.stpanel'));
+      function pick(t) {
+        tabs.forEach(function (x) { x.setAttribute('aria-selected', String(x === t)); });
+        panels.forEach(function (p) { p.hidden = p.id !== t.getAttribute('aria-controls'); });
+      }
+      tabs.forEach(function (t, i) {
+        t.addEventListener('click', function () { pick(t); });
+        t.addEventListener('keydown', function (e) {
+          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+          e.preventDefault();
+          var next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+          pick(next);
+          next.focus();
+        });
+      });
+      document.querySelectorAll('.avatar-form input[type=file]').forEach(function (i) {
+        i.addEventListener('change', function () { if (i.files.length) i.form.submit(); });
+      });
+      document.querySelectorAll('.totp-secret').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var val = btn.getAttribute('data-secret') || btn.textContent;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(val).catch(function () {});
+          }
+          var tip = btn.querySelector('.totp-secret-tip');
+          if (tip) tip.textContent = '已复制到剪贴板';
+          btn.classList.add('copied');
+          setTimeout(function () {
+            btn.classList.remove('copied');
+            if (tip) tip.textContent = tip.getAttribute('data-tip') || '扫码或点击复制密钥';
+          }, 1500);
+        });
+      });
+
+      // Dialog helpers (identity reauth + WebAuthn key enrollment)
+      var reauthDlg = document.getElementById('dlg-reauth');
+      var reauthForm = document.getElementById('reauth-form');
+      var reauthPw = document.getElementById('f_reauth_pw');
+      var reauthErr = document.getElementById('reauth-err');
+      var reauthSubmit = document.getElementById('btn-reauth-submit');
+      var waDlg = document.getElementById('dlg-wa-add');
+      var waForm = document.getElementById('wa-add-form');
+      var waTitle = document.getElementById('dlg-wa-title');
+      var waDesc = document.getElementById('dlg-wa-desc');
+      var waLabel = document.getElementById('lbl-wa-name');
+      var waName = document.getElementById('f_wa_name');
+      var waDlgErr = document.getElementById('wa-dlg-err');
+      var waPageErr = document.getElementById('wa-err');
+      var flashEl = document.getElementById('settings-flash');
+
+      var privileged = reauthDlg && reauthDlg.getAttribute('data-privileged') === '1';
+      var pendingAction = null;
+      var reauthSucceeded = false;
+
+      function setNoticesHidden(hidden) {
+        document.querySelectorAll('[data-reauth-notice]').forEach(function (el) {
+          el.hidden = hidden;
+        });
+      }
+
+      function showFlash(msg) {
+        if (!flashEl) return;
+        flashEl.textContent = msg;
+        flashEl.hidden = false;
+      }
+
+      function bindDialogDismiss(dlg) {
+        if (!dlg) return;
+        dlg.querySelectorAll('[data-dlg-close]').forEach(function (btn) {
+          btn.addEventListener('click', function () { dlg.close(); });
+        });
+        dlg.addEventListener('click', function (e) {
+          if (e.target === dlg) dlg.close();
+        });
+      }
+      bindDialogDismiss(reauthDlg);
+      bindDialogDismiss(waDlg);
+
+      function openReauth(onVerified) {
+        if (!reauthDlg || typeof reauthDlg.showModal !== 'function') {
+          return false;
+        }
+        pendingAction = typeof onVerified === 'function' ? onVerified : null;
+        reauthSucceeded = false;
+        reauthErr.textContent = '';
+        reauthErr.hidden = true;
+        reauthPw.value = '';
+        if (!reauthDlg.open) reauthDlg.showModal();
+        reauthPw.focus();
+        return true;
+      }
+
+      function openWaAdd(kind, presetName) {
+        if (!waDlg || typeof waDlg.showModal !== 'function') return;
+        var isSK = kind === 'webauthn';
+        waForm.setAttribute('data-kind', isSK ? 'webauthn' : 'passkey');
+        waTitle.textContent = isSK ? '添加安全密钥' : '添加通行密钥';
+        waDesc.textContent = isSK
+          ? '请准备好硬件安全密钥（如 YubiKey），可先为其设置便于识别的名称。'
+          : '为即将绑定的面容、指纹或系统密钥库设置一个便于识别的名称。';
+        waLabel.textContent = isSK ? '密钥名称（可选）' : '设备名称（可选）';
+        waName.placeholder = isSK ? '例如 YubiKey 5C' : '例如 MacBook Touch ID';
+        waName.value = typeof presetName === 'string' ? presetName : '';
+        waDlgErr.textContent = '';
+        waDlgErr.hidden = true;
+        if (waPageErr) {
+          waPageErr.textContent = '';
+          waPageErr.hidden = true;
+        }
+        if (!waDlg.open) waDlg.showModal();
+        waName.focus();
+      }
+
+      if (reauthDlg) {
+        reauthDlg.addEventListener('close', function () {
+          reauthPw.value = '';
+          reauthErr.textContent = '';
+          reauthErr.hidden = true;
+          if (!reauthSucceeded) {
+            pendingAction = null;
+          }
+          reauthSucceeded = false;
+        });
+      }
+
+      if (reauthForm) {
+        reauthForm.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          reauthErr.textContent = '';
+          reauthErr.hidden = true;
+          var pw = reauthPw.value || '';
+          if (!pw) {
+            reauthErr.textContent = '请输入当前密码。';
+            reauthErr.hidden = false;
+            reauthPw.focus();
+            return;
+          }
+          var prefix = reauthDlg.getAttribute('data-prefix') || '';
+          var csrf = reauthDlg.getAttribute('data-csrf') || '';
+          reauthSubmit.disabled = true;
+          reauthSubmit.textContent = '验证中...';
+          try {
+            var res = await fetch(prefix + '/settings/reauth', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': csrf
+              },
+              body: JSON.stringify({ password: pw })
+            });
+            var data = {};
+            try { data = await res.json(); } catch (_) {}
+            if (!res.ok) {
+              if (res.status === 401 && data.redirect) {
+                window.location.assign(data.redirect);
+                return;
+              }
+              reauthErr.textContent = data.error || '身份验证失败，请重试。';
+              reauthErr.hidden = false;
+              reauthPw.focus();
+              reauthPw.select();
+              return;
+            }
+            privileged = true;
+            setNoticesHidden(true);
+            var next = pendingAction;
+            pendingAction = null;
+            reauthSucceeded = true;
+            reauthDlg.close();
+            if (next) {
+              next();
+            } else {
+              showFlash('身份验证已通过，15 分钟内可执行敏感操作。');
+            }
+          } catch (_) {
+            reauthErr.textContent = '网络请求失败，请稍后重试。';
+            reauthErr.hidden = false;
+          } finally {
+            reauthSubmit.disabled = false;
+            reauthSubmit.textContent = '确认验证';
+          }
+        });
+      }
+
+      document.querySelectorAll('[data-open-reauth]').forEach(function (link) {
+        link.addEventListener('click', function (e) {
+          if (openReauth(null)) {
+            e.preventDefault();
+          }
+        });
+      });
+
+      document.querySelectorAll('form[data-requires-reauth]').forEach(function (form) {
+        form.addEventListener('submit', function (e) {
+          if (privileged) return;
+          if (openReauth(function () { form.submit(); })) {
+            e.preventDefault();
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-wa-open]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var kind = btn.getAttribute('data-wa-open') || 'passkey';
+          if (!window.PublicKeyCredential || !navigator.credentials) {
+            if (waPageErr) {
+              waPageErr.textContent = '当前浏览器或当前访问协议不支持通行密钥与硬件安全密钥（需 HTTPS 或 localhost）。';
+              waPageErr.hidden = false;
+            }
+            return;
+          }
+          if (!privileged) {
+            if (openReauth(function () { openWaAdd(kind); })) {
+              return;
+            }
+          }
+          openWaAdd(kind);
+        });
+      });
+
+      window.__ianuaSettings = {
+        isPrivileged: function () { return privileged; },
+        markStale: function () {
+          privileged = false;
+          setNoticesHidden(false);
+        },
+        requireReauth: function (cb) { return openReauth(cb); },
+        openAddKeyDialog: function (kind, presetName) { openWaAdd(kind, presetName); }
+      };
+    })();
+    </script>
+
+    <nav class="links">
+      <a href="{{.Prefix}}/">返回账户中心</a>
+      <a href="{{.Prefix}}/logout">退出登录</a>
+    </nav>
+{{template "foot" .}}

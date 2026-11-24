@@ -1,36 +1,31 @@
 #!/bin/sh
-# 开发模式:本地跑 ianua(模板热加载),Kratos/Hydra 用容器、端口发布到 localhost。
+# 本地开发模式：单进程直接运行 ianua（零外部依赖容器），改模板刷新即见，改 Go 代码自动重编译重启。
 #
 #   ./scripts/dev.sh
 #
-# - 后端起在独立 compose 项目 ianua-dev,数据在 ./data-dev,与正式栈完全隔离
-# - ianua 跑在本机 :18099,IANUA_DEV=1 → 改 templates/ 刷新即见;改 .go 自动重建重启
-# - Ctrl-C 只退出本地 ianua,后端容器保持运行(下次启动更快);想全停:
-#   DATA_DIR=./data-dev docker compose -p ianua-dev -f compose.yaml -f compose.dev.yaml down
 set -eu
 cd "$(dirname "$0")/.."
 
-# 沿用 .env 里的密钥与白名单(正式栈已存在时);密钥对本地 ianua 无用,只为 compose 插值
 if [ -f .env ]; then
   set -a; . ./.env; set +a
 fi
 
-# ---------- 1) 后端容器(独立项目 + 独立数据目录) ----------
-echo "==> 启动后端容器(项目 ianua-dev,数据 ./data-dev)"
-DATA_DIR=./data-dev docker compose -p ianua-dev \
-  -f compose.yaml -f compose.dev.yaml up -d kratos hydra mailpit
+mkdir -p ./data-dev ./data-dev/custom-templates
 
-# ---------- 2) 本地 ianua ----------
-export KRATOS_PUBLIC_URL=http://localhost:4433
-export KRATOS_ADMIN_URL=http://localhost:4434
-export HYDRA_ADMIN_URL=http://localhost:4445
-export PUBLIC_BASE_URL=http://localhost:18099
-export UI_CONFIG_PATH=./data-dev/ui.json
 export IANUA_DEV=1
-export LISTEN_ADDR=:18099
+export LISTEN_ADDR="${LISTEN_ADDR:-:18099}"
+export PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-http://localhost:18099}"
+export OIDC_ISSUER="${OIDC_ISSUER:-$PUBLIC_BASE_URL}"
+export DB_PATH="${DB_PATH:-./data-dev/ianua.db}"
+export CUSTOM_TEMPLATES_DIR="${CUSTOM_TEMPLATES_DIR:-./data-dev/custom-templates}"
+export MASTER_SECRET="${MASTER_SECRET:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}"
+
+export S3_ENDPOINT S3_BUCKET S3_REGION S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY S3_PUBLIC_URL
+export GATECHA_API_KEY GATECHA_PUBLIC_URL GATECHA_INTERNAL_URL
+export SMTP_URI SMTP_FROM
 
 sum() {
-  find . -maxdepth 1 -name '*.go' -o -path './templates/*' -type f |
+  find . -type f \( -name '*.go' -o -path './internal/*' -o -path './templates/*' \) |
     sort | xargs cat 2>/dev/null | cksum | cut -d' ' -f1
 }
 
@@ -53,12 +48,13 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "==> 开发模式就绪"
-echo "    门户      http://localhost:18099   (?theme=mc 预览像素主题)"
-echo "    管理后台  http://localhost:18099/admin"
-echo "    收信箱    http://localhost:13012"
-echo "    改 templates/ → 刷新即见;改 *.go → 自动重建重启"
-echo "    Ctrl-C 退出(后端容器保留)"
+echo "==> ianua v2 开发模式就绪（单进程 + SQLite）"
+echo "    门户        $PUBLIC_BASE_URL   (?theme=mc 预览像素主题)"
+echo "    管理后台    $PUBLIC_BASE_URL/admin"
+echo "    OIDC 发现   $OIDC_ISSUER/.well-known/openid-configuration"
+echo "    数据库      $DB_PATH"
+echo "    自定义模板  $CUSTOM_TEMPLATES_DIR"
+echo "    改 templates/ → 刷新即见；改 *.go → 自动重建重启"
 
 last=$(sum)
 while :; do
@@ -71,7 +67,7 @@ while :; do
       restart
       echo "    已重启"
     else
-      echo "    编译失败,保留旧进程;改完保存会自动重试"
+      echo "    编译失败，保留旧进程；改完保存会自动重试"
     fi
   fi
 done

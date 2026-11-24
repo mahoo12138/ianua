@@ -1,7 +1,7 @@
 {{define "admin_mail.html"}}{{template "admin_head" .}}
     <section class="panel">
       <div class="panel-h">
-        <h2>最近发出的邮件</h2>
+        <h2>最近发送的邮件</h2>
         <span class="tag plain">{{len .Msgs}} 封</span>
       </div>
       {{if .Msgs}}
@@ -12,7 +12,10 @@
           {{range .Msgs}}
             <tr>
               <td class="em">{{.Recipient}}</td>
-              <td>{{mailSubject .Subject .TemplateType}}</td>
+              <td>
+                {{mailSubject .Subject .TemplateType}}
+                {{if .ErrorMsg}}<div class="nm" style="color:var(--color-danger)">{{.ErrorMsg}}</div>{{end}}
+              </td>
               <td>
                 {{if eq .Status "sent"}}<span class="tag">已发送</span>{{else}}<span class="tag off">{{mailStatus .Status}}</span>{{end}}
               </td>
@@ -23,8 +26,8 @@
         </table>
       </div>
       {{else}}
-      <div class="empty">没有邮件记录。触发一次「忘记密码」或「验证邮箱」就会出现。</div>
+      <div class="empty">暂无邮件记录。用户发起「忘记密码」后将在此显示。</div>
       {{end}}
     </section>
-    <p class="hint">最近 20 封。正文不在队列里，点开 <a href="http://localhost:13012" target="_blank" rel="noopener">Mailpit</a> 看。</p>
+    <p class="hint">仅显示最近 20 条发送记录。</p>
 {{template "admin_foot" .}}{{end}}
