@@ -1,6 +1,8 @@
 package web
 
 import (
+	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -11,7 +13,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +24,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
@@ -46,19 +51,24 @@ type webHarness struct {
 	handler http.Handler
 	st      *store.Store
 	cfg     *config.Config
-	cookies map[string]*http.Cookie
+	cookies      map[string]*http.Cookie
 	lastMailCode string
+	lastMagicURL string
 }
 
 type captureRenderer struct {
 	*ui.Renderer
-	lastCode *string
+	lastCode     *string
+	lastMagicURL *string
 }
 
 func (c captureRenderer) RenderEmail(name string, data any) (string, string, error) {
 	if m, ok := data.(map[string]any); ok {
 		if code, ok := m["Code"].(string); ok {
 			*c.lastCode = code
+		}
+		if mu, ok := m["MagicURL"].(string); ok {
+			*c.lastMagicURL = mu
 		}
 	}
 	return c.Renderer.RenderEmail(name, data)
@@ -85,9 +95,11 @@ func newWebHarness(t *testing.T, enableCaptcha bool) *webHarness {
 	t.Cleanup(func() { _ = st.Close() })
 
 	fsys := os.DirFS("../..")
+	customDir := filepath.Join(t.TempDir(), "custom-templates")
 	renderer, err := ui.NewRenderer(ui.Options{
 		EmbedTemplates: fsys,
 		EmbedStatic:    fsys,
+		CustomDir:      customDir,
 		BasePath:       cfg.BasePath,
 		SiteName:       cfg.SiteName,
 	})
@@ -95,8 +107,12 @@ func newWebHarness(t *testing.T, enableCaptcha bool) *webHarness {
 		t.Fatal(err)
 	}
 
-	var lastCode string
-	cr := captureRenderer{Renderer: renderer, lastCode: &lastCode}
+	h := &webHarness{
+		st:      st,
+		cfg:     cfg,
+		cookies: map[string]*http.Cookie{},
+	}
+	cr := captureRenderer{Renderer: renderer, lastCode: &h.lastMailCode, lastMagicURL: &h.lastMagicURL}
 	mailer := mail.New("", "noreply@example.com", cfg.SiteName, st, cr)
 	authSvc := auth.NewService(cfg, st, mailer)
 
@@ -145,16 +161,13 @@ func newWebHarness(t *testing.T, enableCaptcha bool) *webHarness {
 		Captcha:      capVerifier,
 		S3:           s3Client,
 		UI:           renderer,
+		WebDistFS:    loadTestWebDistFS(),
 		OIDCProvider: prov,
 		OIDCStorage:  oidcStore,
 	}
-	return &webHarness{
-		srv:     srv,
-		handler: srv.Handler(),
-		st:      st,
-		cfg:     cfg,
-		cookies: map[string]*http.Cookie{},
-	}
+	h.srv = srv
+	h.handler = srv.Handler()
+	return h
 }
 
 func (h *webHarness) do(method, path string, form url.Values, headers map[string]string) *httptest.ResponseRecorder {
@@ -187,6 +200,55 @@ func (h *webHarness) do(method, path string, form url.Values, headers map[string
 	return rr
 }
 
+func loadTestWebDistFS() fs.FS {
+	if _, err := os.Stat("../../web/dist/index.html"); err == nil {
+		return os.DirFS("../../web/dist")
+	}
+	return fstest.MapFS{
+		"index.html": {
+			Data: []byte(`<!doctype html><html><head><title>ianua</title></head><body><script type="module" src="./assets/app.js"></script></body></html>`),
+		},
+		"assets/app.js": {
+			Data: []byte(`console.log("ianua");`),
+		},
+	}
+}
+
+func mustDecodeJSON(t *testing.T, rr *httptest.ResponseRecorder, dst any) {
+	t.Helper()
+	if err := json.Unmarshal(rr.Body.Bytes(), dst); err != nil {
+		t.Fatalf("decode JSON (%d): %v\nbody=%s", rr.Code, err, rr.Body.String())
+	}
+}
+
+func decodeAPIError(t *testing.T, rr *httptest.ResponseRecorder) string {
+	t.Helper()
+	var env struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	mustDecodeJSON(t, rr, &env)
+	return env.Error.Code
+}
+
+func (h *webHarness) bootstrapCSRF(t *testing.T) string {
+	t.Helper()
+	rr := h.do(http.MethodGet, "/api/v1/bootstrap", nil, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/bootstrap = %d %s", rr.Code, rr.Body.String())
+	}
+	var res struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	mustDecodeJSON(t, rr, &res)
+	if res.CSRFToken == "" {
+		t.Fatal("empty csrf_token from bootstrap")
+	}
+	return res.CSRFToken
+}
+
 var csrfInputRe = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
 
 func extractCSRF(t *testing.T, html string) string {
@@ -200,6 +262,20 @@ func extractCSRF(t *testing.T, html string) string {
 
 func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	h := newWebHarness(t, false)
+
+	// Unauthenticated SPA routes: / and /welcome serve SPA HTML, while /settings and /admin redirect 303 to /login.
+	if idx := h.do(http.MethodGet, "/", nil, nil); idx.Code != http.StatusOK || !strings.Contains(idx.Body.String(), `<meta name="ianua-base" content="">`) {
+		t.Fatalf("GET / = %d", idx.Code)
+	}
+	if setRedir := h.do(http.MethodGet, "/settings", nil, nil); setRedir.Code != http.StatusSeeOther || !strings.Contains(setRedir.Header().Get("Location"), "/login?return_to=") {
+		t.Fatalf("unauthenticated GET /settings = %d %q", setRedir.Code, setRedir.Header().Get("Location"))
+	}
+	if admRedir := h.do(http.MethodGet, "/admin", nil, nil); admRedir.Code != http.StatusSeeOther || !strings.Contains(admRedir.Header().Get("Location"), "/login?return_to=") {
+		t.Fatalf("unauthenticated GET /admin = %d %q", admRedir.Code, admRedir.Header().Get("Location"))
+	}
+	if meUnauth := h.do(http.MethodGet, "/api/v1/me", nil, nil); meUnauth.Code != http.StatusUnauthorized || decodeAPIError(t, meUnauth) != "unauthenticated" {
+		t.Fatalf("unauthenticated GET /api/v1/me = %d body=%s", meUnauth.Code, meUnauth.Body.String())
+	}
 
 	// 1. GET /registration -> get CSRF -> register first user (becomes owner)
 	rr := h.do(http.MethodGet, "/registration", nil, nil)
@@ -239,24 +315,51 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 		t.Fatalf("registration redirect = %d %q", regResp.Code, regResp.Header().Get("Location"))
 	}
 
-	// 2. Owner can access /admin and /admin/settings
-	adm := h.do(http.MethodGet, "/admin", nil, nil)
-	if adm.Code != 200 || !strings.Contains(adm.Body.String(), "owner@example.com") {
-		t.Fatalf("GET /admin failed: %d", adm.Code)
+	// 2. Owner bootstrap & Admin JSON API checks
+	boot := h.do(http.MethodGet, "/api/v1/bootstrap", nil, nil)
+	if boot.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/bootstrap = %d", boot.Code)
+	}
+	var bootPayload struct {
+		CSRFToken     string `json:"csrf_token"`
+		Authenticated bool   `json:"authenticated"`
+		User          struct {
+			Email   string `json:"email"`
+			IsOwner bool   `json:"is_owner"`
+			IsAdmin bool   `json:"is_admin"`
+		} `json:"user"`
+	}
+	mustDecodeJSON(t, boot, &bootPayload)
+	if !bootPayload.Authenticated || bootPayload.User.Email != "owner@example.com" || !bootPayload.User.IsOwner || !bootPayload.User.IsAdmin {
+		t.Fatalf("unexpected bootstrap payload: %+v", bootPayload)
+	}
+	apiCSRF := bootPayload.CSRFToken
+
+	admDash := h.do(http.MethodGet, "/api/v1/admin/dashboard", nil, nil)
+	if admDash.Code != http.StatusOK || !strings.Contains(admDash.Body.String(), "owner@example.com") {
+		t.Fatalf("GET /api/v1/admin/dashboard failed: %d %s", admDash.Code, admDash.Body.String())
 	}
 
-	admSettings := h.do(http.MethodGet, "/admin/settings", nil, nil)
-	if admSettings.Code != 200 {
-		t.Fatalf("GET /admin/settings = %d", admSettings.Code)
+	// API CSRF / Origin guards
+	noCSRF := h.doJSON(http.MethodPatch, "/api/v1/admin/settings", map[string]any{"registration_enabled": false}, nil)
+	if noCSRF.Code != http.StatusForbidden || decodeAPIError(t, noCSRF) != "csrf_invalid" {
+		t.Fatalf("expected 403 csrf_invalid, got %d %s", noCSRF.Code, noCSRF.Body.String())
 	}
-	admCSRF := extractCSRF(t, admSettings.Body.String())
+	badAPIOrigin := h.doJSON(http.MethodPatch, "/api/v1/admin/settings", map[string]any{"registration_enabled": false}, map[string]string{
+		"X-CSRF-Token": apiCSRF,
+		"Origin":       "https://evil.example.com",
+	})
+	if badAPIOrigin.Code != http.StatusForbidden || decodeAPIError(t, badAPIOrigin) != "origin_mismatch" {
+		t.Fatalf("expected 403 origin_mismatch, got %d %s", badAPIOrigin.Code, badAPIOrigin.Body.String())
+	}
 
 	// Disable self-registration
-	savePolicy := h.do(http.MethodPost, "/admin/settings", url.Values{
-		"csrf": {admCSRF},
-	}, nil)
-	if savePolicy.Code != http.StatusSeeOther {
-		t.Fatalf("POST /admin/settings = %d", savePolicy.Code)
+	savePolicy := h.doJSON(http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+		"registration_enabled":       false,
+		"email_verification_enabled": false,
+	}, map[string]string{"X-CSRF-Token": apiCSRF})
+	if savePolicy.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/v1/admin/settings = %d %s", savePolicy.Code, savePolicy.Body.String())
 	}
 
 	// 3. GET /logout MUST NOT destroy session (CSRF safety)
@@ -268,8 +371,7 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	if h.cookies[SessionCookie] == nil || h.cookies[SessionCookie].Value != sessBefore {
 		t.Fatal("GET /logout must not destroy session")
 	}
-	// Verify still logged in on /
-	if idx := h.do(http.MethodGet, "/", nil, nil); idx.Code != 200 || !strings.Contains(idx.Body.String(), "owner@example.com") {
+	if bootStill := h.do(http.MethodGet, "/api/v1/bootstrap", nil, nil); bootStill.Code != 200 || !strings.Contains(bootStill.Body.String(), `"authenticated":true`) {
 		t.Fatal("session should still be active after GET /logout")
 	}
 
@@ -313,38 +415,38 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 		t.Fatal("login must issue a fresh session token")
 	}
 
-	settingsPage := h.do(http.MethodGet, "/settings", nil, nil)
-	pwCSRF := extractCSRF(t, settingsPage.Body.String())
-	pwResp := h.do(http.MethodPost, "/settings/password", url.Values{
-		"csrf":             {pwCSRF},
-		"current_password": {"StrongPass123"},
-		"new_password":     {"UpdatedPass123"},
-	}, nil)
-	if pwResp.Code != http.StatusSeeOther || !strings.Contains(pwResp.Header().Get("Location"), "msg=") {
-		t.Fatalf("POST /settings/password = %d %q", pwResp.Code, pwResp.Header().Get("Location"))
+	pwCSRF := h.bootstrapCSRF(t)
+	pwResp := h.doJSON(http.MethodPost, "/api/v1/me/password", map[string]any{
+		"current_password": "StrongPass123",
+		"new_password":     "UpdatedPass123",
+	}, map[string]string{"X-CSRF-Token": pwCSRF})
+	if pwResp.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/me/password = %d %s", pwResp.Code, pwResp.Body.String())
 	}
 	tokAfterPW := h.cookies[SessionCookie].Value
 	if tokAfterPW == "" || tokAfterPW == tokAfterLogin {
 		t.Fatal("password change must rotate session token")
 	}
 
-	// 6. Avatar upload via multipart form
+	// 6. Avatar upload via multipart form to /api/v1/me/avatar
 	var mbuf bytes.Buffer
 	mw := multipart.NewWriter(&mbuf)
 	_ = mw.WriteField("csrf", pwCSRF)
 	fw, _ := mw.CreateFormFile("file", "a.png")
 	_, _ = fw.Write(append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, bytes.Repeat([]byte{1}, 32)...))
 	_ = mw.Close()
-	avReq := httptest.NewRequest(http.MethodPost, "/avatar", &mbuf)
+	avReq := httptest.NewRequest(http.MethodPost, "/api/v1/me/avatar", &mbuf)
 	avReq.Header.Set("Content-Type", mw.FormDataContentType())
 	avReq.Header.Set("Origin", "https://id.example.com")
 	for _, c := range h.cookies {
-		avReq.AddCookie(c)
+		if c.MaxAge >= 0 {
+			avReq.AddCookie(c)
+		}
 	}
 	avRR := httptest.NewRecorder()
 	h.handler.ServeHTTP(avRR, avReq)
-	if avRR.Code != http.StatusSeeOther || !strings.Contains(avRR.Header().Get("Location"), "msg=") {
-		t.Fatalf("POST /avatar = %d %q", avRR.Code, avRR.Header().Get("Location"))
+	if avRR.Code != http.StatusOK || !strings.Contains(avRR.Body.String(), `"picture"`) {
+		t.Fatalf("POST /api/v1/me/avatar = %d %s", avRR.Code, avRR.Body.String())
 	}
 }
 
@@ -418,26 +520,27 @@ func TestFullBrowserOIDCFlowPublicPKCEAndLogout(t *testing.T) {
 		"password": {"StrongPass123"},
 	}, nil)
 
-	// Create a public PKCE client via Admin UI
-	clientsPage := h.do(http.MethodGet, "/admin/clients", nil, nil)
-	cCSRF := extractCSRF(t, clientsPage.Body.String())
-	createClient := h.do(http.MethodPost, "/admin/clients", url.Values{
-		"csrf":                      {cCSRF},
-		"client_name":               {"SPA App"},
-		"redirect_uris":             {"https://spa.example.com/callback"},
-		"post_logout_redirect_uris": {"https://spa.example.com/bye"},
-		"scope":                     {"openid profile email"},
-		"auth_method":               {"none"},
-		"theme":                     {"aurora"},
-	}, nil)
-	if createClient.Code != 200 {
-		t.Fatalf("create client = %d", createClient.Code)
+	// Create a public PKCE client via Admin API
+	cCSRF := h.bootstrapCSRF(t)
+	createClient := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name":                "SPA App",
+		"redirect_uris":              []string{"https://spa.example.com/callback"},
+		"post_logout_redirect_uris":  []string{"https://spa.example.com/bye"},
+		"scope":                      "openid profile email",
+		"token_endpoint_auth_method": "none",
+		"theme":                      "aurora",
+	}, map[string]string{"X-CSRF-Token": cCSRF})
+	if createClient.Code != http.StatusCreated {
+		t.Fatalf("create client = %d %s", createClient.Code, createClient.Body.String())
 	}
-	clients, err := h.st.ListClients(ctx, "")
-	if err != nil || len(clients) != 1 {
-		t.Fatalf("expected 1 client, got %v %v", len(clients), err)
+	var createdClient struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
 	}
-	clientID := clients[0].ClientID
+	mustDecodeJSON(t, createClient, &createdClient)
+	clientID := createdClient.Client.ClientID
+	_ = ctx
 
 	// Log out so we walk through full /oauth2/auth -> /login -> /consent -> callback -> token -> userinfo -> end_session
 	gl := h.do(http.MethodGet, "/logout", nil, nil)
@@ -562,77 +665,83 @@ func TestAdminOwnerTransferClientResetAndSubpath(t *testing.T) {
 		"password": {"StrongPass123"},
 	}, nil)
 
-	// Create second user via admin
-	admUsers := h.do(http.MethodGet, "/admin/identities", nil, nil)
-	admCSRF := extractCSRF(t, admUsers.Body.String())
-	createU2 := h.do(http.MethodPost, "/admin/identities", url.Values{
-		"csrf":     {admCSRF},
-		"email":    {"owner2@example.com"},
-		"name":     {"Second"},
-		"password": {"StrongPass123"},
-	}, nil)
-	if createU2.Code != http.StatusSeeOther {
-		t.Fatalf("create user2 = %d", createU2.Code)
+	// Create second user via admin API
+	admCSRF := h.bootstrapCSRF(t)
+	createU2 := h.doJSON(http.MethodPost, "/api/v1/admin/users", map[string]any{
+		"email":    "owner2@example.com",
+		"name":     "Second",
+		"password": "StrongPass123",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if createU2.Code != http.StatusCreated {
+		t.Fatalf("create user2 = %d %s", createU2.Code, createU2.Body.String())
 	}
-	u2, err := h.st.GetUserByEmail(ctx, "owner2@example.com")
-	if err != nil {
-		t.Fatal(err)
+	var createdU2 struct {
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
 	}
+	mustDecodeJSON(t, createU2, &createdU2)
+	u2ID := createdU2.User.ID
 
-	// Create confidential client and reset secret
-	admClients := h.do(http.MethodGet, "/admin/clients", nil, nil)
-	cCSRF := extractCSRF(t, admClients.Body.String())
-	createC := h.do(http.MethodPost, "/admin/clients", url.Values{
-		"csrf":          {cCSRF},
-		"client_name":   {"Grafana"},
-		"redirect_uris": {"https://grafana.example.com/login/generic_oauth"},
-		"auth_method":   {"client_secret_basic"},
-	}, nil)
-	if createC.Code != 200 || !strings.Contains(createC.Body.String(), "仅显示一次") {
-		t.Fatalf("create confidential client = %d", createC.Code)
+	// Create confidential client and reset secret via API
+	createC := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name":                "Grafana",
+		"redirect_uris":              []string{"https://grafana.example.com/login/generic_oauth"},
+		"token_endpoint_auth_method": "client_secret_basic",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if createC.Code != http.StatusCreated {
+		t.Fatalf("create confidential client = %d %s", createC.Code, createC.Body.String())
 	}
-	cs, _ := h.st.ListClients(ctx, "Grafana")
-	if len(cs) != 1 {
-		t.Fatalf("expected 1 client, got %d", len(cs))
+	var createdClient struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
+		ClientSecret string `json:"client_secret"`
 	}
-	cid := cs[0].ClientID
-	oldHash := cs[0].ClientSecretHash
+	mustDecodeJSON(t, createC, &createdClient)
+	if createdClient.ClientSecret == "" {
+		t.Fatal("expected non-empty client_secret on create")
+	}
+	cid := createdClient.Client.ClientID
+	cBefore, _ := h.st.GetClient(ctx, cid)
+	oldHash := cBefore.ClientSecretHash
 
-	resetResp := h.do(http.MethodPost, "/admin/clients/"+cid, url.Values{
-		"csrf":          {cCSRF},
-		"client_name":   {"Grafana"},
-		"redirect_uris": {"https://grafana.example.com/login/generic_oauth"},
-		"auth_method":   {"client_secret_basic"},
-		"action":        {"reset_secret"},
-	}, nil)
-	if resetResp.Code != 200 || !strings.Contains(resetResp.Body.String(), "密钥已重置") {
-		t.Fatalf("reset secret = %d", resetResp.Code)
+	resetResp := h.doJSON(http.MethodPost, "/api/v1/admin/clients/"+cid+"/secret/reset", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if resetResp.Code != http.StatusOK {
+		t.Fatalf("reset secret = %d %s", resetResp.Code, resetResp.Body.String())
+	}
+	var resetBody struct {
+		ClientSecret string `json:"client_secret"`
+	}
+	mustDecodeJSON(t, resetResp, &resetBody)
+	if resetBody.ClientSecret == "" || resetBody.ClientSecret == createdClient.ClientSecret {
+		t.Fatal("expected rotated client_secret")
 	}
 	csAfter, _ := h.st.GetClient(ctx, cid)
 	if csAfter.ClientSecretHash == "" || csAfter.ClientSecretHash == oldHash {
 		t.Fatal("client secret hash must rotate on reset")
 	}
 
-	// Transfer ownership to owner2 -> owner1 immediately loses /admin (403)
-	txResp := h.do(http.MethodPost, "/admin/owner", url.Values{
-		"csrf":        {cCSRF},
-		"identity_id": {u2.ID},
-	}, nil)
-	if txResp.Code != http.StatusSeeOther {
-		t.Fatalf("owner transfer = %d", txResp.Code)
+	// Transfer ownership to owner2 -> owner1 immediately loses /api/v1/admin/* (403 forbidden)
+	txResp := h.doJSON(http.MethodPost, "/api/v1/admin/owner", map[string]any{
+		"user_id": u2ID,
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if txResp.Code != http.StatusOK {
+		t.Fatalf("owner transfer = %d %s", txResp.Code, txResp.Body.String())
 	}
-	admForbidden := h.do(http.MethodGet, "/admin", nil, nil)
-	if admForbidden.Code != http.StatusForbidden {
-		t.Fatalf("former owner should get 403 after transfer, got %d", admForbidden.Code)
+	admForbidden := h.do(http.MethodGet, "/api/v1/admin/dashboard", nil, nil)
+	if admForbidden.Code != http.StatusForbidden || decodeAPIError(t, admForbidden) != "forbidden" {
+		t.Fatalf("former owner should get 403 forbidden after transfer, got %d %s", admForbidden.Code, admForbidden.Body.String())
 	}
 
-	// Subpath routing check: UI_BASE_PATH=/ui keeps OIDC at root and portal at /ui/*
+	// Subpath routing check: UI_BASE_PATH=/ui keeps OIDC at root and portal/SPA at /ui/*
 	h.cfg.BasePath = "/ui"
 	h.UIOptionsCheck(t)
 }
 
 func (h *webHarness) UIOptionsCheck(t *testing.T) {
 	t.Helper()
+	distFS := loadTestWebDistFS()
 	subUI, err := ui.NewRenderer(ui.Options{
 		EmbedTemplates: os.DirFS("../.."),
 		EmbedStatic:    os.DirFS("../.."),
@@ -649,6 +758,7 @@ func (h *webHarness) UIOptionsCheck(t *testing.T) {
 		Captcha:      h.srv.Captcha,
 		S3:           h.srv.S3,
 		UI:           subUI,
+		WebDistFS:    distFS,
 		OIDCProvider: h.srv.OIDCProvider,
 		OIDCStorage:  h.srv.OIDCStorage,
 	}
@@ -664,6 +774,18 @@ func (h *webHarness) UIOptionsCheck(t *testing.T) {
 	handler.ServeHTTP(login, httptest.NewRequest(http.MethodGet, "/ui/login", nil))
 	if login.Code != 200 || !strings.Contains(login.Body.String(), `action="/ui/login"`) {
 		t.Fatalf("subpath /ui/login failed: %d", login.Code)
+	}
+
+	spaRoot := httptest.NewRecorder()
+	handler.ServeHTTP(spaRoot, httptest.NewRequest(http.MethodGet, "/ui/", nil))
+	if spaRoot.Code != http.StatusOK || !strings.Contains(spaRoot.Body.String(), `<meta name="ianua-base" content="/ui">`) || !strings.Contains(spaRoot.Body.String(), "/ui/app-assets/") {
+		t.Fatalf("subpath /ui/ SPA failed: %d\n%s", spaRoot.Code, spaRoot.Body.String())
+	}
+
+	subAdminRedir := httptest.NewRecorder()
+	handler.ServeHTTP(subAdminRedir, httptest.NewRequest(http.MethodGet, "/ui/admin", nil))
+	if subAdminRedir.Code != http.StatusSeeOther || !strings.Contains(subAdminRedir.Header().Get("Location"), "/ui/login?return_to=") {
+		t.Fatalf("subpath unauthenticated /ui/admin = %d %q", subAdminRedir.Code, subAdminRedir.Header().Get("Location"))
 	}
 }
 
@@ -717,32 +839,29 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		t.Fatalf("register owner = %d", regOwner.Code)
 	}
 
-	// Create OIDC client with PKCE as admin.
-	clList := h.do(http.MethodGet, "/admin/clients", nil, nil)
-	if clList.Code != 200 {
-		t.Fatalf("GET /admin/clients = %d", clList.Code)
+	// Create OIDC client with PKCE via Admin API.
+	clPost := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name":                "MFA App",
+		"redirect_uris":              []string{"https://app.example.com/cb"},
+		"token_endpoint_auth_method": "none",
+		"scope":                      "openid profile email",
+	}, map[string]string{"X-CSRF-Token": h.bootstrapCSRF(t)})
+	if clPost.Code != http.StatusCreated {
+		t.Fatalf("create client = %d %s", clPost.Code, clPost.Body.String())
 	}
-	clPost := h.do(http.MethodPost, "/admin/clients", url.Values{
-		"csrf":          {extractCSRF(t, clList.Body.String())},
-		"client_name":   {"MFA App"},
-		"redirect_uris": {"https://app.example.com/cb"},
-		"auth_method":   {"none"},
-		"scope":         {"openid profile email"},
-	}, nil)
-	if clPost.Code != 200 {
-		t.Fatalf("create client = %d", clPost.Code)
+	var clCreated struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
 	}
-	clients, err := h.st.ListClients(ctx, "MFA App")
-	if err != nil || len(clients) != 1 {
-		t.Fatalf("ListClients = %v, %v", len(clients), err)
-	}
-	clientID := clients[0].ClientID
+	mustDecodeJSON(t, clPost, &clCreated)
+	clientID := clCreated.Client.ClientID
 
 	// Log out admin.
 	lg := h.do(http.MethodGet, "/logout", nil, nil)
 	_ = h.do(http.MethodPost, "/logout", url.Values{"csrf": {extractCSRF(t, lg.Body.String())}}, nil)
 
-	// 2. Register regular user and enroll TOTP in /settings?tab=mfa.
+	// 2. Register regular user and enroll TOTP via /api/v1/me/totp/*.
 	regUserGet := h.do(http.MethodGet, "/registration", nil, nil)
 	regUser := h.do(http.MethodPost, "/registration", url.Values{
 		"csrf":     {extractCSRF(t, regUserGet.Body.String())},
@@ -758,47 +877,39 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settingsGet := h.do(http.MethodGet, "/settings?tab=mfa", nil, nil)
-	if settingsGet.Code != 200 {
-		t.Fatalf("GET /settings = %d", settingsGet.Code)
+	aliceCSRF := h.bootstrapCSRF(t)
+	beginResp := h.doJSON(http.MethodPost, "/api/v1/me/totp/begin", map[string]any{}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if beginResp.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/me/totp/begin = %d: %s", beginResp.Code, beginResp.Body.String())
 	}
-	beginResp := h.do(http.MethodPost, "/settings/totp/begin", url.Values{
-		"csrf": {extractCSRF(t, settingsGet.Body.String())},
-	}, nil)
-	if beginResp.Code != http.StatusSeeOther || !strings.Contains(beginResp.Header().Get("Location"), "tab=mfa") {
-		t.Fatalf("POST /settings/totp/begin = %d %q", beginResp.Code, beginResp.Header().Get("Location"))
+	var totpBegin struct {
+		Secret    string `json:"secret"`
+		QRDataURI string `json:"qr_data_uri"`
 	}
-
-	pendingPage := h.do(http.MethodGet, "/settings?tab=mfa", nil, nil)
-	pendingHTML := pendingPage.Body.String()
-	if !strings.Contains(pendingHTML, "data:image/png;base64,") {
-		t.Fatalf("expected QR PNG data URI in settings HTML")
+	mustDecodeJSON(t, beginResp, &totpBegin)
+	if !strings.HasPrefix(totpBegin.QRDataURI, "data:image/png;base64,") || totpBegin.Secret == "" {
+		t.Fatalf("unexpected TOTP begin payload: %+v", totpBegin)
 	}
-	sm := totpSecretRe.FindStringSubmatch(pendingHTML)
-	if len(sm) != 2 {
-		t.Fatalf("failed to find TOTP secret in HTML")
-	}
-	secret := sm[1]
+	secret := totpBegin.Secret
 
 	confirmCode, err := totp.GenerateCode(secret, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	confirmResp := h.do(http.MethodPost, "/settings/totp/confirm", url.Values{
-		"csrf": {extractCSRF(t, pendingHTML)},
-		"code": {confirmCode},
-	}, nil)
-	if confirmResp.Code != 200 {
-		t.Fatalf("POST /settings/totp/confirm = %d: %s", confirmResp.Code, confirmResp.Body.String())
+	confirmResp := h.doJSON(http.MethodPost, "/api/v1/me/totp/confirm", map[string]any{
+		"code": confirmCode,
+	}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if confirmResp.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/me/totp/confirm = %d: %s", confirmResp.Code, confirmResp.Body.String())
 	}
-	matches := recoveryCodeRe.FindAllStringSubmatch(confirmResp.Body.String(), -1)
-	if len(matches) != auth.RecoveryCodeCount {
-		t.Fatalf("expected %d recovery codes rendered directly on confirm, got %d", auth.RecoveryCodeCount, len(matches))
+	var confirmBody struct {
+		RecoveryCodes []string `json:"recovery_codes"`
 	}
-	recoveryCodes := make([]string, 0, len(matches))
-	for _, m := range matches {
-		recoveryCodes = append(recoveryCodes, m[1])
+	mustDecodeJSON(t, confirmResp, &confirmBody)
+	if len(confirmBody.RecoveryCodes) != auth.RecoveryCodeCount {
+		t.Fatalf("expected %d recovery codes returned directly on confirm, got %d", auth.RecoveryCodeCount, len(confirmBody.RecoveryCodes))
 	}
+	recoveryCodes := confirmBody.RecoveryCodes
 
 	// Privileged window enforcement on sensitive TOTP action.
 	aliceSess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.cookies[SessionCookie].Value)
@@ -808,11 +919,9 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 	if err := h.st.UpdateSessionReauth(ctx, aliceSess.ID, now.Add(-auth.PrivilegedWindow-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	staleRegen := h.do(http.MethodPost, "/settings/totp/recovery-codes", url.Values{
-		"csrf": {extractCSRF(t, confirmResp.Body.String())},
-	}, nil)
-	if staleRegen.Code != http.StatusSeeOther || !strings.Contains(staleRegen.Header().Get("Location"), "/login?reauth=1") {
-		t.Fatalf("expected reauth redirect when privileged window expired, got %d %q", staleRegen.Code, staleRegen.Header().Get("Location"))
+	staleRegen := h.doJSON(http.MethodPost, "/api/v1/me/totp/recovery-codes", map[string]any{}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if staleRegen.Code != http.StatusForbidden || decodeAPIError(t, staleRegen) != "reauth_required" {
+		t.Fatalf("expected 403 reauth_required when privileged window expired, got %d %s", staleRegen.Code, staleRegen.Body.String())
 	}
 
 	// Log out Alice before OIDC flow.
@@ -985,15 +1094,14 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		"email":    {"admin@example.com"},
 		"password": {"AdminPass123"},
 	}, nil)
-	admDetail := h.do(http.MethodGet, "/admin/identities/"+alice.ID, nil, nil)
-	if admDetail.Code != 200 || !strings.Contains(admDetail.Body.String(), "重置两步验证") || !strings.Contains(admDetail.Body.String(), "totp") {
-		t.Fatalf("admin detail missing MFA indicator/button: %d", admDetail.Code)
+	admDetail := h.do(http.MethodGet, "/api/v1/admin/users/"+alice.ID, nil, nil)
+	if admDetail.Code != http.StatusOK || !strings.Contains(admDetail.Body.String(), `"totp"`) {
+		t.Fatalf("admin detail missing MFA indicator: %d %s", admDetail.Code, admDetail.Body.String())
 	}
-	resetResp := h.do(http.MethodPost, "/admin/identities/"+alice.ID+"/mfa/reset", url.Values{
-		"csrf": {extractCSRF(t, admDetail.Body.String())},
-	}, nil)
-	if resetResp.Code != http.StatusSeeOther || !strings.Contains(resetResp.Header().Get("Location"), "msg=") {
-		t.Fatalf("POST admin MFA reset = %d %q", resetResp.Code, resetResp.Header().Get("Location"))
+	admCSRF := h.bootstrapCSRF(t)
+	resetResp := h.doJSON(http.MethodPost, "/api/v1/admin/users/"+alice.ID+"/mfa/reset", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if resetResp.Code != http.StatusOK {
+		t.Fatalf("POST admin MFA reset = %d %s", resetResp.Code, resetResp.Body.String())
 	}
 
 	// Verify Alice's previously active session is now revoked.
@@ -1190,24 +1298,27 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		"password": {"AdminPass123"},
 	}, nil)
 
-	clList := h.do(http.MethodGet, "/admin/clients", nil, nil)
-	clPost := h.do(http.MethodPost, "/admin/clients", url.Values{
-		"csrf":          {extractCSRF(t, clList.Body.String())},
-		"client_name":   {"WebAuthn App"},
-		"redirect_uris": {"https://app.example.com/cb"},
-		"auth_method":   {"none"},
-		"scope":         {"openid profile email"},
-	}, nil)
-	if clPost.Code != 200 {
-		t.Fatalf("create client = %d", clPost.Code)
+	clPost := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name":                "WebAuthn App",
+		"redirect_uris":              []string{"https://app.example.com/cb"},
+		"token_endpoint_auth_method": "none",
+		"scope":                      "openid profile email",
+	}, map[string]string{"X-CSRF-Token": h.bootstrapCSRF(t)})
+	if clPost.Code != http.StatusCreated {
+		t.Fatalf("create client = %d %s", clPost.Code, clPost.Body.String())
 	}
-	clients, _ := h.st.ListClients(ctx, "WebAuthn App")
-	clientID := clients[0].ClientID
+	var clCreated struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
+	}
+	mustDecodeJSON(t, clPost, &clCreated)
+	clientID := clCreated.Client.ClientID
 
 	lgAdm := h.do(http.MethodGet, "/logout", nil, nil)
 	_ = h.do(http.MethodPost, "/logout", url.Values{"csrf": {extractCSRF(t, lgAdm.Body.String())}}, nil)
 
-	// 2. Register Bob and enroll Passkey + Hardware Security Key in /settings?tab=webauthn.
+	// 2. Register Bob and enroll Passkey + Hardware Security Key via /api/v1/me/webauthn/*.
 	regBobGet := h.do(http.MethodGet, "/registration", nil, nil)
 	_ = h.do(http.MethodPost, "/registration", url.Values{
 		"csrf":     {extractCSRF(t, regBobGet.Body.String())},
@@ -1220,28 +1331,24 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settingsPage := h.do(http.MethodGet, "/settings?tab=webauthn", nil, nil)
-	if settingsPage.Code != 200 {
-		t.Fatalf("GET /settings = %d", settingsPage.Code)
-	}
-	csrf := extractCSRF(t, settingsPage.Body.String())
+	csrf := h.bootstrapCSRF(t)
 
-	// Missing X-CSRF-Token on JSON endpoint must fail 403.
-	noCSRF := h.doJSON(http.MethodPost, "/settings/webauthn/begin", map[string]any{"kind": "passkey"}, nil)
-	if noCSRF.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 without X-CSRF-Token, got %d", noCSRF.Code)
+	// Missing X-CSRF-Token on JSON endpoint must fail 403 csrf_invalid.
+	noCSRF := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/begin", map[string]any{"kind": "passkey"}, nil)
+	if noCSRF.Code != http.StatusForbidden || decodeAPIError(t, noCSRF) != "csrf_invalid" {
+		t.Fatalf("expected 403 csrf_invalid without X-CSRF-Token, got %d %s", noCSRF.Code, noCSRF.Body.String())
 	}
 
 	// Enroll Passkey.
 	pkAuth := newWebSoftAuth(t, "id.example.com", "https://id.example.com", true, true)
 	pkAuth.signCount = 1
 	pkAuth.userHandle = []byte(bob.ID)
-	pkBegin := h.doJSON(http.MethodPost, "/settings/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
+	pkBegin := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
 	if pkBegin.Code != 200 {
 		t.Fatalf("begin passkey register = %d: %s", pkBegin.Code, pkBegin.Body.String())
 	}
 	pkChID, pkChal := extractChallenge(t, pkBegin)
-	pkFinish := h.doJSON(http.MethodPost, "/settings/webauthn/finish", map[string]any{
+	pkFinish := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/finish", map[string]any{
 		"challenge_id": pkChID,
 		"kind":         "passkey",
 		"name":         "MacBook Pro",
@@ -1254,12 +1361,12 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 	// Enroll Security Key.
 	skAuth := newWebSoftAuth(t, "id.example.com", "https://id.example.com", false, false)
 	skAuth.signCount = 10
-	skBegin := h.doJSON(http.MethodPost, "/settings/webauthn/begin", map[string]any{"kind": "webauthn"}, map[string]string{"X-CSRF-Token": csrf})
+	skBegin := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/begin", map[string]any{"kind": "webauthn"}, map[string]string{"X-CSRF-Token": csrf})
 	if skBegin.Code != 200 {
 		t.Fatalf("begin security key register = %d: %s", skBegin.Code, skBegin.Body.String())
 	}
 	skChID, skChal := extractChallenge(t, skBegin)
-	skFinish := h.doJSON(http.MethodPost, "/settings/webauthn/finish", map[string]any{
+	skFinish := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/finish", map[string]any{
 		"challenge_id": skChID,
 		"kind":         "webauthn",
 		"name":         "YubiKey 5",
@@ -1269,9 +1376,9 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		t.Fatalf("finish security key register = %d: %s", skFinish.Code, skFinish.Body.String())
 	}
 
-	settingsAfter := h.do(http.MethodGet, "/settings?tab=webauthn", nil, nil)
-	if !strings.Contains(settingsAfter.Body.String(), "MacBook Pro") || !strings.Contains(settingsAfter.Body.String(), "YubiKey 5") {
-		t.Fatalf("settings page missing registered credentials")
+	meAfter := h.do(http.MethodGet, "/api/v1/me", nil, nil)
+	if meAfter.Code != http.StatusOK || !strings.Contains(meAfter.Body.String(), "MacBook Pro") || !strings.Contains(meAfter.Body.String(), "YubiKey 5") {
+		t.Fatalf("GET /api/v1/me missing registered credentials: %d %s", meAfter.Code, meAfter.Body.String())
 	}
 
 	// 3. Logout -> OIDC PKCE flow -> Passkey passwordless login -> id_token has acr=aal2, amr=["hwk","user"].
@@ -1412,33 +1519,31 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		"email":    {"admin@example.com"},
 		"password": {"AdminPass123"},
 	}, nil)
-	admDetail := h.do(http.MethodGet, "/admin/identities/"+bob.ID, nil, nil)
-	detailHTML := admDetail.Body.String()
-	if admDetail.Code != 200 || !strings.Contains(detailHTML, "MacBook Pro") || !strings.Contains(detailHTML, "YubiKey 5") || !strings.Contains(detailHTML, "异常") {
-		t.Fatalf("admin detail missing WebAuthn credentials or clone flag: %d", admDetail.Code)
+	admDetail := h.do(http.MethodGet, "/api/v1/admin/users/"+bob.ID, nil, nil)
+	detailJSON := admDetail.Body.String()
+	if admDetail.Code != 200 || !strings.Contains(detailJSON, "MacBook Pro") || !strings.Contains(detailJSON, "YubiKey 5") || !strings.Contains(detailJSON, `"clone_warning":true`) {
+		t.Fatalf("admin detail missing WebAuthn credentials or clone flag: %d %s", admDetail.Code, detailJSON)
 	}
-	admCSRF := extractCSRF(t, detailHTML)
-	resetMFA := h.do(http.MethodPost, "/admin/identities/"+bob.ID+"/mfa/reset", url.Values{"csrf": {admCSRF}}, nil)
-	if resetMFA.Code != http.StatusSeeOther {
-		t.Fatalf("admin MFA reset = %d", resetMFA.Code)
+	admCSRF := h.bootstrapCSRF(t)
+	resetMFA := h.doJSON(http.MethodPost, "/api/v1/admin/users/"+bob.ID+"/mfa/reset", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if resetMFA.Code != http.StatusOK {
+		t.Fatalf("admin MFA reset = %d %s", resetMFA.Code, resetMFA.Body.String())
 	}
-	admDetailAfterReset := h.do(http.MethodGet, "/admin/identities/"+bob.ID, nil, nil)
-	afterResetHTML := admDetailAfterReset.Body.String()
-	if strings.Contains(afterResetHTML, "YubiKey 5") || !strings.Contains(afterResetHTML, "MacBook Pro") {
-		t.Fatalf("admin MFA reset should delete security key while keeping passkey")
+	admDetailAfterReset := h.do(http.MethodGet, "/api/v1/admin/users/"+bob.ID, nil, nil)
+	afterResetJSON := admDetailAfterReset.Body.String()
+	if strings.Contains(afterResetJSON, "YubiKey 5") || !strings.Contains(afterResetJSON, "MacBook Pro") {
+		t.Fatalf("admin MFA reset should delete security key while keeping passkey: %s", afterResetJSON)
 	}
 
 	pks, _ := h.st.ListWebAuthnCredentialsByUserAndKind(ctx, bob.ID, auth.WebAuthnKindPasskey)
 	if len(pks) != 1 {
 		t.Fatalf("expected 1 remaining passkey, got %d", len(pks))
 	}
-	delPK := h.do(http.MethodPost, "/admin/identities/"+bob.ID+"/webauthn/"+pks[0].ID+"/delete", url.Values{
-		"csrf": {extractCSRF(t, afterResetHTML)},
-	}, nil)
-	if delPK.Code != http.StatusSeeOther {
-		t.Fatalf("admin delete passkey = %d", delPK.Code)
+	delPK := h.doJSON(http.MethodDelete, "/api/v1/admin/users/"+bob.ID+"/webauthn/"+pks[0].ID, map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if delPK.Code != http.StatusOK {
+		t.Fatalf("admin delete passkey = %d %s", delPK.Code, delPK.Body.String())
 	}
-	admDetailFinal := h.do(http.MethodGet, "/admin/identities/"+bob.ID, nil, nil)
+	admDetailFinal := h.do(http.MethodGet, "/api/v1/admin/users/"+bob.ID, nil, nil)
 	if strings.Contains(admDetailFinal.Body.String(), "MacBook Pro") {
 		t.Fatalf("passkey should be deleted by admin")
 	}
@@ -1480,13 +1585,13 @@ func TestSettingsReauthDialogAndWebAuthn(t *testing.T) {
 	h := newWebHarness(t, false)
 	ctx := context.Background()
 
-	// Unauthenticated POST /settings/reauth must return 401.
-	unauth := h.doJSON(http.MethodPost, "/settings/reauth", map[string]any{"password": "any"}, nil)
-	if unauth.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated POST /settings/reauth = %d, want 401", unauth.Code)
+	// Unauthenticated POST /api/v1/me/reauth must return 401 unauthenticated.
+	unauth := h.doJSON(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "any"}, nil)
+	if unauth.Code != http.StatusUnauthorized || decodeAPIError(t, unauth) != "unauthenticated" {
+		t.Fatalf("unauthenticated POST /api/v1/me/reauth = %d %s, want 401", unauth.Code, unauth.Body.String())
 	}
 
-	// Register a user and load /settings?tab=webauthn.
+	// Register a user and verify /settings SPA shell loads cleanly.
 	regGet := h.do(http.MethodGet, "/registration", nil, nil)
 	regPost := h.do(http.MethodPost, "/registration", url.Values{
 		"csrf":     {extractCSRF(t, regGet.Body.String())},
@@ -1498,18 +1603,11 @@ func TestSettingsReauthDialogAndWebAuthn(t *testing.T) {
 		t.Fatalf("POST /registration = %d", regPost.Code)
 	}
 
-	settingsGet := h.do(http.MethodGet, "/settings?tab=webauthn", nil, nil)
-	if settingsGet.Code != http.StatusOK {
+	settingsGet := h.do(http.MethodGet, "/settings", nil, nil)
+	if settingsGet.Code != http.StatusOK || !strings.Contains(settingsGet.Body.String(), `<meta name="ianua-base" content="">`) {
 		t.Fatalf("GET /settings = %d", settingsGet.Code)
 	}
-	body := settingsGet.Body.String()
-	if !strings.Contains(body, `id="dlg-reauth"`) || !strings.Contains(body, `id="dlg-wa-add"`) {
-		t.Fatalf("settings page missing reauth/webauthn dialogs")
-	}
-	if strings.Contains(body, `id="f_pk_name"`) || strings.Contains(body, `id="f_sk_name"`) {
-		t.Fatalf("settings page should not render flat inline key name inputs")
-	}
-	csrf := extractCSRF(t, body)
+	csrf := h.bootstrapCSRF(t)
 
 	// Expire the privileged window on the active session.
 	sess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.cookies[SessionCookie].Value)
@@ -1520,45 +1618,1201 @@ func TestSettingsReauthDialogAndWebAuthn(t *testing.T) {
 		t.Fatalf("UpdateSessionReauth: %v", err)
 	}
 
-	// Calling WebAuthn begin while stale must return 403 with reauth_required=true.
-	staleBegin := h.doJSON(http.MethodPost, "/settings/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
-	if staleBegin.Code != http.StatusForbidden {
-		t.Fatalf("stale POST /settings/webauthn/begin = %d, want 403", staleBegin.Code)
-	}
-	var stalePayload map[string]any
-	if err := json.Unmarshal(staleBegin.Body.Bytes(), &stalePayload); err != nil {
-		t.Fatalf("decode staleBegin: %v", err)
-	}
-	if stalePayload["reauth_required"] != true {
-		t.Fatalf("expected reauth_required=true, got %v", stalePayload)
+	// Calling WebAuthn begin while stale must return 403 with error.code == "reauth_required".
+	staleBegin := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
+	if staleBegin.Code != http.StatusForbidden || decodeAPIError(t, staleBegin) != "reauth_required" {
+		t.Fatalf("stale POST /api/v1/me/webauthn/begin = %d %s, want 403 reauth_required", staleBegin.Code, staleBegin.Body.String())
 	}
 
-	// Missing CSRF on POST /settings/reauth must return 403.
-	noCSRF := h.doJSON(http.MethodPost, "/settings/reauth", map[string]any{"password": "DialogPass123"}, nil)
-	if noCSRF.Code != http.StatusForbidden {
-		t.Fatalf("POST /settings/reauth without CSRF = %d, want 403", noCSRF.Code)
+	// Missing CSRF on POST /api/v1/me/reauth must return 403 csrf_invalid.
+	noCSRF := h.doJSON(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "DialogPass123"}, nil)
+	if noCSRF.Code != http.StatusForbidden || decodeAPIError(t, noCSRF) != "csrf_invalid" {
+		t.Fatalf("POST /api/v1/me/reauth without CSRF = %d %s, want 403", noCSRF.Code, noCSRF.Body.String())
 	}
 
-	// Empty password must return 400.
-	emptyPw := h.doJSON(http.MethodPost, "/settings/reauth", map[string]any{"password": ""}, map[string]string{"X-CSRF-Token": csrf})
-	if emptyPw.Code != http.StatusBadRequest {
-		t.Fatalf("POST /settings/reauth empty pw = %d, want 400", emptyPw.Code)
+	// Empty password must return 400 invalid_request.
+	emptyPw := h.doJSON(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": ""}, map[string]string{"X-CSRF-Token": csrf})
+	if emptyPw.Code != http.StatusBadRequest || decodeAPIError(t, emptyPw) != "invalid_request" {
+		t.Fatalf("POST /api/v1/me/reauth empty pw = %d %s, want 400", emptyPw.Code, emptyPw.Body.String())
 	}
 
-	// Wrong password must return 400.
-	badPw := h.doJSON(http.MethodPost, "/settings/reauth", map[string]any{"password": "WrongPassword!"}, map[string]string{"X-CSRF-Token": csrf})
-	if badPw.Code != http.StatusBadRequest {
-		t.Fatalf("POST /settings/reauth wrong pw = %d, want 400", badPw.Code)
+	// Wrong password must return 400 invalid_credentials.
+	badPw := h.doJSON(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "WrongPassword!"}, map[string]string{"X-CSRF-Token": csrf})
+	if badPw.Code != http.StatusBadRequest || decodeAPIError(t, badPw) != "invalid_credentials" {
+		t.Fatalf("POST /api/v1/me/reauth wrong pw = %d %s, want 400", badPw.Code, badPw.Body.String())
 	}
 
 	// Correct password refreshes privileged window and unblocks WebAuthn begin.
-	okReauth := h.doJSON(http.MethodPost, "/settings/reauth", map[string]any{"password": "DialogPass123"}, map[string]string{"X-CSRF-Token": csrf})
+	okReauth := h.doJSON(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "DialogPass123"}, map[string]string{"X-CSRF-Token": csrf})
 	if okReauth.Code != http.StatusOK {
-		t.Fatalf("POST /settings/reauth valid pw = %d: %s", okReauth.Code, okReauth.Body.String())
+		t.Fatalf("POST /api/v1/me/reauth valid pw = %d: %s", okReauth.Code, okReauth.Body.String())
+	}
+	var reauthBody struct {
+		Privileged      bool   `json:"privileged"`
+		PrivilegedUntil string `json:"privileged_until"`
+	}
+	mustDecodeJSON(t, okReauth, &reauthBody)
+	if !reauthBody.Privileged || reauthBody.PrivilegedUntil == "" {
+		t.Fatalf("unexpected reauth payload: %+v", reauthBody)
 	}
 
-	freshBegin := h.doJSON(http.MethodPost, "/settings/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
+	freshBegin := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
 	if freshBegin.Code != http.StatusOK {
-		t.Fatalf("POST /settings/webauthn/begin after reauth = %d: %s", freshBegin.Code, freshBegin.Body.String())
+		t.Fatalf("POST /api/v1/me/webauthn/begin after reauth = %d: %s", freshBegin.Code, freshBegin.Body.String())
+	}
+}
+
+func (h *webHarness) attachMockSMTP() {
+	cr := captureRenderer{Renderer: h.srv.UI, lastCode: &h.lastMailCode}
+	mailer := mail.New("smtp://user:pass@smtp.local:1025/?disable_starttls=true", "noreply@example.com", h.cfg.SiteName, h.st, cr)
+	mailer.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+		clientConn, serverConn := net.Pipe()
+		go func() {
+			defer serverConn.Close()
+			w := bufio.NewWriter(serverConn)
+			r := bufio.NewReader(serverConn)
+			writeLine := func(s string) {
+				_, _ = w.WriteString(s + "\r\n")
+				_ = w.Flush()
+			}
+			writeLine("220 smtp.local ESMTP")
+			inData := false
+			for {
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if inData {
+					if line == ".\r\n" {
+						inData = false
+						writeLine("250 2.0.0 Ok")
+					}
+					continue
+				}
+				upper := strings.ToUpper(strings.TrimSpace(line))
+				switch {
+				case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
+					writeLine("250-smtp.local")
+					writeLine("250 AUTH PLAIN")
+				case strings.HasPrefix(upper, "AUTH PLAIN"):
+					writeLine("235 2.7.0 Authentication successful")
+				case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
+					writeLine("250 Ok")
+				case upper == "DATA":
+					inData = true
+					writeLine("354 End data with <CR><LF>.<CR><LF>")
+				case upper == "QUIT":
+					writeLine("221 Bye")
+					return
+				default:
+					writeLine("250 Ok")
+				}
+			}
+		}()
+		return clientConn, nil
+	}
+	h.srv.Auth.Mailer = mailer
+}
+
+func TestProfileEmailChangeResetsVerificationStatus(t *testing.T) {
+	h := newWebHarness(t, false)
+	h.attachMockSMTP()
+	ctx := context.Background()
+
+	// Register bootstrap owner (initially verified).
+	regGet := h.do(http.MethodGet, "/registration", nil, nil)
+	regPost := h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, regGet.Body.String())},
+		"email":    {"owner@example.com"},
+		"name":     {"Owner"},
+		"password": {"StrongPass123"},
+	}, nil)
+	if regPost.Code != http.StatusSeeOther {
+		t.Fatalf("POST /registration = %d", regPost.Code)
+	}
+
+	// Create a second user to test email_exists 409 conflict.
+	csrf := h.bootstrapCSRF(t)
+	_ = h.doJSON(http.MethodPost, "/api/v1/admin/users", map[string]any{
+		"email":    "taken@example.com",
+		"name":     "Taken",
+		"password": "StrongPass123",
+	}, map[string]string{"X-CSRF-Token": csrf})
+
+	// 1. With email verification disabled, PATCH /api/v1/me/profile updates email directly.
+	_ = h.srv.Auth.SetSitePolicy(ctx, true, false)
+	directResp := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "owner-direct@example.com",
+		"name":  "Owner",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if directResp.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/v1/me/profile (verify off) = %d %s", directResp.Code, directResp.Body.String())
+	}
+	// Restore owner@example.com and enable email verification policy.
+	_ = h.srv.Auth.SetSitePolicy(ctx, true, true)
+	if err := h.st.UpdateUserEmailVerified(ctx, h.bootstrapOwnerID(t), "owner@example.com"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Conflicting email returns 409 email_exists.
+	conflictResp := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "taken@example.com",
+		"name":  "Owner",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if conflictResp.Code != http.StatusConflict || decodeAPIError(t, conflictResp) != "email_exists" {
+		t.Fatalf("expected 409 email_exists, got %d %s", conflictResp.Code, conflictResp.Body.String())
+	}
+
+	// 3. Same-email name update preserves verified status and does not request verification.
+	sameEmailResp := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "owner@example.com",
+		"name":  "Owner V2",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if sameEmailResp.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/v1/me/profile (same email) = %d %s", sameEmailResp.Code, sameEmailResp.Body.String())
+	}
+	var sameBody struct {
+		EmailChanged      bool `json:"email_changed"`
+		NeedsVerification bool `json:"needs_verification"`
+	}
+	mustDecodeJSON(t, sameEmailResp, &sameBody)
+	if sameBody.EmailChanged || sameBody.NeedsVerification {
+		t.Fatalf("unexpected flags on name-only update: %+v", sameBody)
+	}
+	uSame, err := h.st.GetUserByEmail(ctx, "owner@example.com")
+	if err != nil || uSame.EmailVerifiedAt == nil {
+		t.Fatalf("expected verified status preserved on name-only update: %+v, err=%v", uSame, err)
+	}
+
+	// 4. Direct PATCH to new email when verification is ON returns 400 email_change_verification_required
+	// and must keep the old email intact until verified via /me/email-change/*.
+	blockedPatch := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "owner-new@example.com",
+		"name":  "Owner V2",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if blockedPatch.Code != http.StatusBadRequest || decodeAPIError(t, blockedPatch) != "email_change_verification_required" {
+		t.Fatalf("expected 400 email_change_verification_required, got %d %s", blockedPatch.Code, blockedPatch.Body.String())
+	}
+
+	reqChg := h.doJSON(http.MethodPost, "/api/v1/me/email-change/request", map[string]any{
+		"email": "owner-new@example.com",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reqChg.Code != http.StatusOK || h.lastMailCode == "" {
+		t.Fatalf("POST /api/v1/me/email-change/request = %d %s", reqChg.Code, reqChg.Body.String())
+	}
+	if _, err := h.st.GetUserByEmail(ctx, "owner@example.com"); err != nil {
+		t.Fatal("old email must remain active prior to confirmation")
+	}
+
+	badConf := h.doJSON(http.MethodPost, "/api/v1/me/email-change/confirm", map[string]any{
+		"email": "owner-new@example.com",
+		"code":  "000000",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if badConf.Code != http.StatusBadRequest || decodeAPIError(t, badConf) != "invalid_code" {
+		t.Fatalf("expected invalid_code, got %d %s", badConf.Code, badConf.Body.String())
+	}
+
+	okConf := h.doJSON(http.MethodPost, "/api/v1/me/email-change/confirm", map[string]any{
+		"email": "owner-new@example.com",
+		"code":  h.lastMailCode,
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if okConf.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/me/email-change/confirm = %d %s", okConf.Code, okConf.Body.String())
+	}
+	uNew, err := h.st.GetUserByEmail(ctx, "owner-new@example.com")
+	if err != nil || uNew.EmailVerifiedAt == nil {
+		t.Fatalf("expected EmailVerifiedAt set on new email after confirmation: %+v, err=%v", uNew, err)
+	}
+}
+
+func TestAPIErrorCodesPaginationAndSPA(t *testing.T) {
+	h := newWebHarness(t, false)
+	ctx := context.Background()
+
+	// Configure ADMIN_EMAILS so we can also test self_delete_forbidden on a non-owner admin.
+	h.cfg.AdminEmails = map[string]bool{"admin2@example.com": true}
+
+	// Register bootstrap owner.
+	regGet := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, regGet.Body.String())},
+		"email":    {"owner@example.com"},
+		"name":     {"Owner"},
+		"password": {"StrongPass123"},
+	}, nil)
+	owner, err := h.st.GetUserByEmail(ctx, "owner@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrf := h.bootstrapCSRF(t)
+
+	// 1. owner_protected when attempting to disable or delete site owner.
+	disOwner := h.doJSON(http.MethodPatch, "/api/v1/admin/users/"+owner.ID+"/state", map[string]any{"state": "inactive"}, map[string]string{"X-CSRF-Token": csrf})
+	if disOwner.Code != http.StatusBadRequest || decodeAPIError(t, disOwner) != "owner_protected" {
+		t.Fatalf("disable owner = %d %s, want owner_protected", disOwner.Code, disOwner.Body.String())
+	}
+	delOwner := h.doJSON(http.MethodDelete, "/api/v1/admin/users/"+owner.ID, map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if delOwner.Code != http.StatusBadRequest || decodeAPIError(t, delOwner) != "owner_protected" {
+		t.Fatalf("delete owner = %d %s, want owner_protected", delOwner.Code, delOwner.Body.String())
+	}
+
+	// 2. not_found on unknown API route and missing user.
+	nfRoute := h.do(http.MethodGet, "/api/v1/does-not-exist", nil, nil)
+	if nfRoute.Code != http.StatusNotFound || decodeAPIError(t, nfRoute) != "not_found" {
+		t.Fatalf("unknown api route = %d %s", nfRoute.Code, nfRoute.Body.String())
+	}
+
+	// 3. Seed multiple users, clients, and mail logs for pagination & search tests.
+	for _, email := range []string{"admin2@example.com", "alpha@example.com", "beta@example.com", "gamma@example.com"} {
+		resp := h.doJSON(http.MethodPost, "/api/v1/admin/users", map[string]any{
+			"email":    email,
+			"name":     email,
+			"password": "StrongPass123",
+		}, map[string]string{"X-CSRF-Token": csrf})
+		if resp.Code != http.StatusCreated {
+			t.Fatalf("create user %s = %d %s", email, resp.Code, resp.Body.String())
+		}
+	}
+
+	// Users pagination (5 total, page_size=2)
+	uPage1 := h.do(http.MethodGet, "/api/v1/admin/users?page=1&page_size=2", nil, nil)
+	var uPaged struct {
+		Items    []json.RawMessage `json:"items"`
+		Total    int               `json:"total"`
+		Page     int               `json:"page"`
+		PageSize int               `json:"page_size"`
+	}
+	mustDecodeJSON(t, uPage1, &uPaged)
+	if uPaged.Total != 5 || len(uPaged.Items) != 2 || uPaged.Page != 1 || uPaged.PageSize != 2 {
+		t.Fatalf("unexpected users pagination: %+v", uPaged)
+	}
+	uSearch := h.do(http.MethodGet, "/api/v1/admin/users?q=beta", nil, nil)
+	mustDecodeJSON(t, uSearch, &uPaged)
+	if uPaged.Total != 1 || len(uPaged.Items) != 1 {
+		t.Fatalf("unexpected users search total=%d len=%d", uPaged.Total, len(uPaged.Items))
+	}
+
+	// Create 3 clients (one public PKCE) & verify client_public_no_secret + pagination.
+	cPub := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name":                "PublicCli",
+		"redirect_uris":              []string{"https://pub.example.com/cb"},
+		"token_endpoint_auth_method": "none",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	var pubRes struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
+	}
+	mustDecodeJSON(t, cPub, &pubRes)
+	resetPub := h.doJSON(http.MethodPost, "/api/v1/admin/clients/"+pubRes.Client.ClientID+"/secret/reset", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if resetPub.Code != http.StatusBadRequest || decodeAPIError(t, resetPub) != "client_public_no_secret" {
+		t.Fatalf("reset public client = %d %s", resetPub.Code, resetPub.Body.String())
+	}
+	for _, cname := range []string{"AppTwo", "AppThree"} {
+		_ = h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+			"client_name":   cname,
+			"redirect_uris": []string{"https://example.com/" + cname},
+		}, map[string]string{"X-CSRF-Token": csrf})
+	}
+	cPagedResp := h.do(http.MethodGet, "/api/v1/admin/clients?page=2&page_size=2", nil, nil)
+	mustDecodeJSON(t, cPagedResp, &uPaged)
+	if uPaged.Total != 3 || len(uPaged.Items) != 1 || uPaged.Page != 2 {
+		t.Fatalf("unexpected clients pagination: %+v", uPaged)
+	}
+
+	// Mail logs pagination & status filter
+	if err := h.st.InsertMailLog(ctx, &store.MailLog{ID: "ml-1", Recipient: "alpha@example.com", TemplateType: "recovery", Subject: "Code 1", Status: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.InsertMailLog(ctx, &store.MailLog{ID: "ml-2", Recipient: "beta@example.com", TemplateType: "verification", Subject: "Code 2", Status: "failed", ErrorMsg: "smtp down"}); err != nil {
+		t.Fatal(err)
+	}
+	mFailed := h.do(http.MethodGet, "/api/v1/admin/mail?status=failed&q=beta", nil, nil)
+	mustDecodeJSON(t, mFailed, &uPaged)
+	if uPaged.Total != 1 || len(uPaged.Items) != 1 {
+		t.Fatalf("unexpected filtered mail logs: total=%d len=%d", uPaged.Total, len(uPaged.Items))
+	}
+
+	// 4. self_delete_forbidden when whitelist admin attempts to delete their own account.
+	h.cookies = map[string]*http.Cookie{}
+	lp := h.do(http.MethodGet, "/login", nil, nil)
+	_ = h.do(http.MethodPost, "/login", url.Values{
+		"csrf":     {extractCSRF(t, lp.Body.String())},
+		"email":    {"admin2@example.com"},
+		"password": {"StrongPass123"},
+	}, nil)
+	adm2, _ := h.st.GetUserByEmail(ctx, "admin2@example.com")
+	adm2CSRF := h.bootstrapCSRF(t)
+	selfDel := h.doJSON(http.MethodDelete, "/api/v1/admin/users/"+adm2.ID, map[string]any{}, map[string]string{"X-CSRF-Token": adm2CSRF})
+	if selfDel.Code != http.StatusBadRequest || decodeAPIError(t, selfDel) != "self_delete_forbidden" {
+		t.Fatalf("self delete = %d %s, want self_delete_forbidden", selfDel.Code, selfDel.Body.String())
+	}
+
+	// 5. SPA /app-assets/ serving & traversal protection
+	idxResp := h.do(http.MethodGet, "/", nil, nil)
+	assetRe := regexp.MustCompile(`/app-assets/([^"'>\s]+)`)
+	m := assetRe.FindStringSubmatch(idxResp.Body.String())
+	if len(m) != 2 {
+		t.Fatalf("expected rewritten /app-assets/ URL in SPA HTML:\n%s", idxResp.Body.String())
+	}
+	assetOK := h.do(http.MethodGet, "/app-assets/"+m[1], nil, nil)
+	if assetOK.Code != http.StatusOK || assetOK.Body.Len() == 0 {
+		t.Fatalf("GET /app-assets/%s = %d", m[1], assetOK.Code)
+	}
+	assetMissing := h.do(http.MethodGet, "/app-assets/does-not-exist.js", nil, nil)
+	if assetMissing.Code != http.StatusNotFound {
+		t.Fatalf("missing /app-assets/does-not-exist.js = %d, want 404", assetMissing.Code)
+	}
+	// ServeMux canonicalizes `..` with 307 -> /index.html (which 404s); calling handleSPAAsset directly must also 404.
+	assetTraversal := h.do(http.MethodGet, "/app-assets/../index.html", nil, nil)
+	if assetTraversal.Code != http.StatusTemporaryRedirect && assetTraversal.Code != http.StatusNotFound {
+		t.Fatalf("mux path traversal /app-assets/../index.html = %d", assetTraversal.Code)
+	}
+	directTrav := httptest.NewRecorder()
+	h.srv.handleSPAAsset(directTrav, httptest.NewRequest(http.MethodGet, "/app-assets/..%2findex.html", nil))
+	if directTrav.Code != http.StatusNotFound {
+		t.Fatalf("direct handleSPAAsset traversal = %d, want 404", directTrav.Code)
+	}
+}
+
+func TestAPIAuthFlowsEndToEnd(t *testing.T) {
+	h := newWebHarness(t, true)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	h.srv.Auth.NowFn = func() time.Time { return now }
+
+	// Attach an in-memory SMTP DialFunc so verification & recovery mail sends succeed cleanly.
+	h.attachMockSMTP()
+
+	// 1. Register first owner via /api/v1/auth/registration with GateCHA checks
+	csrf := h.bootstrapCSRF(t)
+	noCap := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner@example.com",
+		"name":     "Owner",
+		"password": "StrongPass123",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if noCap.Code != http.StatusBadRequest || decodeAPIError(t, noCap) != "captcha_unfinished" {
+		t.Fatalf("expected captcha_unfinished, got %d %s", noCap.Code, noCap.Body.String())
+	}
+
+	badCap := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner@example.com",
+		"name":     "Owner",
+		"password": "StrongPass123",
+		"altcha":   "wrong-pow",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if badCap.Code != http.StatusBadRequest || decodeAPIError(t, badCap) != "captcha_failed" {
+		t.Fatalf("expected captcha_failed, got %d %s", badCap.Code, badCap.Body.String())
+	}
+
+	okReg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner@example.com",
+		"name":     "Owner",
+		"password": "StrongPass123",
+		"altcha":   "valid-pow",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if okReg.Code != http.StatusCreated || h.cookies[SessionCookie] == nil {
+		t.Fatalf("POST /api/v1/auth/registration = %d %s", okReg.Code, okReg.Body.String())
+	}
+
+	// Create PKCE client
+	clResp := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name":                "SDK App",
+		"redirect_uris":              []string{"https://sdk.example.com/cb"},
+		"token_endpoint_auth_method": "none",
+		"scope":                      "openid profile email",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if clResp.Code != http.StatusCreated {
+		t.Fatalf("create client = %d", clResp.Code)
+	}
+	var clCreated struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
+	}
+	mustDecodeJSON(t, clResp, &clCreated)
+	clientID := clCreated.Client.ClientID
+
+	// Enable email verification policy and create user Alice via /api/v1/auth/registration
+	_ = h.srv.Auth.SetSitePolicy(ctx, true, true)
+	out1 := h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if out1.Code != http.StatusOK || h.cookies[SessionCookie] != nil {
+		t.Fatalf("POST /api/v1/auth/logout = %d %s", out1.Code, out1.Body.String())
+	}
+
+	aliceReg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "alice@example.com",
+		"name":     "Alice",
+		"password": "AlicePass123",
+		"altcha":   "valid-pow",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	var aliceRegBody struct {
+		NeedsVerification bool   `json:"needs_verification"`
+		Redirect          string `json:"redirect"`
+	}
+	mustDecodeJSON(t, aliceReg, &aliceRegBody)
+	if aliceReg.Code != http.StatusCreated || !aliceRegBody.NeedsVerification || !strings.Contains(aliceRegBody.Redirect, "/verification") {
+		t.Fatalf("expected verification redirect for Alice, got %d %+v", aliceReg.Code, aliceRegBody)
+	}
+
+	// Verification resend + confirm via /api/v1/auth/verification/*
+	flowVerif := h.do(http.MethodGet, "/api/v1/auth/flow?kind=verification", nil, nil)
+	if flowVerif.Code != http.StatusOK || !strings.Contains(flowVerif.Body.String(), `"email_verified":false`) {
+		t.Fatalf("GET /api/v1/auth/flow?kind=verification = %d %s", flowVerif.Code, flowVerif.Body.String())
+	}
+	if h.lastMailCode == "" {
+		t.Fatal("expected verification mail code to be sent")
+	}
+	resendResp := h.doJSON(http.MethodPost, "/api/v1/auth/verification/resend", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if resendResp.Code != http.StatusOK || h.lastMailCode == "" {
+		t.Fatalf("verification resend = %d %s", resendResp.Code, resendResp.Body.String())
+	}
+	confirmVerif := h.doJSON(http.MethodPost, "/api/v1/auth/verification/confirm", map[string]any{
+		"code": h.lastMailCode,
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if confirmVerif.Code != http.StatusOK {
+		t.Fatalf("verification confirm = %d %s", confirmVerif.Code, confirmVerif.Body.String())
+	}
+
+	// Enroll TOTP and Passkey for Alice
+	tBegin := h.doJSON(http.MethodPost, "/api/v1/me/totp/begin", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	var tBeginBody struct {
+		Secret string `json:"secret"`
+	}
+	mustDecodeJSON(t, tBegin, &tBeginBody)
+	totpCode1, _ := totp.GenerateCode(tBeginBody.Secret, now)
+	if res := h.doJSON(http.MethodPost, "/api/v1/me/totp/confirm", map[string]any{"code": totpCode1}, map[string]string{"X-CSRF-Token": csrf}); res.Code != http.StatusOK {
+		t.Fatalf("totp confirm = %d %s", res.Code, res.Body.String())
+	}
+	alice, _ := h.st.GetUserByEmail(ctx, "alice@example.com")
+	pkAuth := newWebSoftAuth(t, "id.example.com", "https://id.example.com", true, true)
+	pkAuth.userHandle = []byte(alice.ID)
+	pkBegin := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
+	pkChID, pkChal := extractChallenge(t, pkBegin)
+	_ = h.doJSON(http.MethodPost, "/api/v1/me/webauthn/finish", map[string]any{
+		"challenge_id": pkChID,
+		"kind":         "passkey",
+		"name":         "Alice Key",
+		"credential":   pkAuth.createJSON(t, pkChal, true),
+	}, map[string]string{"X-CSRF-Token": csrf})
+
+	// 2. Logout -> login via /api/v1/auth/login -> mfa_required -> /api/v1/auth/mfa/totp
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	now = now.Add(35 * time.Second)
+
+	apiLogin := h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"email":    "alice@example.com",
+		"password": "AlicePass123",
+		"altcha":   "valid-pow",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	var loginBody struct {
+		Status   string `json:"status"`
+		Redirect string `json:"redirect"`
+	}
+	mustDecodeJSON(t, apiLogin, &loginBody)
+	if apiLogin.Code != http.StatusOK || loginBody.Status != "mfa_required" || h.cookies[MFACookie] == nil {
+		t.Fatalf("expected mfa_required, got %d %+v", apiLogin.Code, loginBody)
+	}
+
+	mfaFlow := h.do(http.MethodGet, "/api/v1/auth/flow?kind=mfa", nil, nil)
+	if mfaFlow.Code != http.StatusOK || !strings.Contains(mfaFlow.Body.String(), `"mfa_has_totp":true`) {
+		t.Fatalf("GET /api/v1/auth/flow?kind=mfa = %d %s", mfaFlow.Code, mfaFlow.Body.String())
+	}
+	totpCode2, _ := totp.GenerateCode(tBeginBody.Secret, now)
+	mfaTOTP := h.doJSON(http.MethodPost, "/api/v1/auth/mfa/totp", map[string]any{
+		"code": totpCode2,
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if mfaTOTP.Code != http.StatusOK || h.cookies[SessionCookie] == nil || h.cookies[MFACookie] != nil {
+		t.Fatalf("POST /api/v1/auth/mfa/totp = %d %s", mfaTOTP.Code, mfaTOTP.Body.String())
+	}
+
+	// 3. Logout -> Passkey login via /api/v1/auth/passkey/* + OIDC /api/v1/auth/consent
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+
+	verifier := "api-auth-pkce-verifier-0123456789abcdef"
+	sum := sha256.Sum256([]byte(verifier))
+	authResp := h.do(http.MethodGet, "/oauth2/auth?"+url.Values{
+		"client_id":             {clientID},
+		"redirect_uri":          {"https://sdk.example.com/cb"},
+		"response_type":         {"code"},
+		"scope":                 {"openid profile email"},
+		"state":                 {"st-sdk"},
+		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"code_challenge_method": {"S256"},
+	}.Encode(), nil, nil)
+	loginLoc, _ := url.Parse(authResp.Header().Get("Location"))
+	authReqID := loginLoc.Query().Get("auth_req")
+
+	pkLoginBeg := h.doJSON(http.MethodPost, "/api/v1/auth/passkey/begin", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if pkLoginBeg.Code != http.StatusOK {
+		t.Fatalf("passkey begin = %d %s", pkLoginBeg.Code, pkLoginBeg.Body.String())
+	}
+	pkLogID, pkLogChal := extractChallenge(t, pkLoginBeg)
+	pkLoginFin := h.doJSON(http.MethodPost, "/api/v1/auth/passkey/finish", map[string]any{
+		"challenge_id": pkLogID,
+		"auth_req":     authReqID,
+		"credential":   pkAuth.assertJSON(t, pkLogChal, true, 2),
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if pkLoginFin.Code != http.StatusOK || !strings.Contains(pkLoginFin.Body.String(), "/consent?auth_req=") {
+		t.Fatalf("passkey finish = %d %s", pkLoginFin.Code, pkLoginFin.Body.String())
+	}
+
+	consentFlow := h.do(http.MethodGet, "/api/v1/auth/flow?kind=consent&auth_req="+url.QueryEscape(authReqID), nil, nil)
+	if consentFlow.Code != http.StatusOK || !strings.Contains(consentFlow.Body.String(), `"client_name":"SDK App"`) {
+		t.Fatalf("consent flow = %d %s", consentFlow.Code, consentFlow.Body.String())
+	}
+	consentOK := h.doJSON(http.MethodPost, "/api/v1/auth/consent", map[string]any{
+		"auth_req": authReqID,
+		"decision": "accept",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	var conRes struct {
+		Redirect string `json:"redirect"`
+	}
+	mustDecodeJSON(t, consentOK, &conRes)
+	if consentOK.Code != http.StatusOK || !strings.Contains(conRes.Redirect, "/oauth2/auth/callback") {
+		t.Fatalf("POST /api/v1/auth/consent = %d %s", consentOK.Code, consentOK.Body.String())
+	}
+
+	// 4. Recovery request + confirm via /api/v1/auth/recovery/*
+	h.lastMailCode = ""
+	recReq := h.doJSON(http.MethodPost, "/api/v1/auth/recovery/request", map[string]any{
+		"email":  "alice@example.com",
+		"altcha": "valid-pow",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if recReq.Code != http.StatusOK || h.lastMailCode == "" {
+		t.Fatalf("recovery request = %d code=%q body=%s", recReq.Code, h.lastMailCode, recReq.Body.String())
+	}
+	recConf := h.doJSON(http.MethodPost, "/api/v1/auth/recovery/confirm", map[string]any{
+		"email":    "alice@example.com",
+		"code":     h.lastMailCode,
+		"password": "AliceNewPass456",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if recConf.Code != http.StatusOK {
+		t.Fatalf("recovery confirm = %d %s", recConf.Code, recConf.Body.String())
+	}
+}
+
+func TestBrandingThemeImportExportAndStrictCSP(t *testing.T) {
+	h := newWebHarness(t, true)
+
+	// 1. Strict CSP verification on HTML responses (no 'unsafe-inline' in script-src, matches <meta name="csp-nonce">)
+	loginRR := h.do(http.MethodGet, "/login", nil, nil)
+	csp := loginRR.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") ||
+		strings.Contains(csp, "'unsafe-eval'") ||
+		strings.Contains(strings.Split(csp, "style-src")[0], "'unsafe-inline'") ||
+		!strings.Contains(csp, "connect-src 'self' https://cap.example.com") ||
+		!strings.Contains(csp, "worker-src 'self' blob: data:") {
+		t.Fatalf("unexpected Strict CSP header: %q", csp)
+	}
+	nonceRe := regexp.MustCompile(`<meta name="csp-nonce" content="([^"]+)">`)
+	nm := nonceRe.FindStringSubmatch(loginRR.Body.String())
+	if len(nm) != 2 || !strings.Contains(csp, "'nonce-"+nm[1]+"'") {
+		t.Fatalf("CSP nonce meta missing or mismatched: csp=%q body=\n%s", csp, loginRR.Body.String())
+	}
+
+	spaRR := h.do(http.MethodGet, "/", nil, nil)
+	spaCSP := spaRR.Header().Get("Content-Security-Policy")
+	snm := nonceRe.FindStringSubmatch(spaRR.Body.String())
+	if len(snm) != 2 || !strings.Contains(spaCSP, "'nonce-"+snm[1]+"'") {
+		t.Fatalf("SPA CSP nonce mismatch: csp=%q", spaCSP)
+	}
+
+	// Register bootstrap admin
+	regRR := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, regRR.Body.String())},
+		"email":    {"admin@example.com"},
+		"name":     {"Admin"},
+		"password": {"StrongPass123"},
+		"altcha":   {"valid-pow"},
+	}, nil)
+	csrf := h.bootstrapCSRF(t)
+
+	// 2. Branding PATCH + /branding.css + logo upload/delete
+	brandResp := h.doJSON(http.MethodPatch, "/api/v1/admin/appearance/branding", map[string]any{
+		"site_name":     "Acme ID",
+		"logo_url":      "https://cdn.example.com/logo.png",
+		"primary_color": "#1a73e8",
+		"footer_text":   "Acme Corp Identity",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if brandResp.Code != http.StatusOK {
+		t.Fatalf("PATCH branding = %d %s", brandResp.Code, brandResp.Body.String())
+	}
+	cssResp := h.do(http.MethodGet, "/branding.css", nil, nil)
+	if cssResp.Code != http.StatusOK || !strings.Contains(cssResp.Body.String(), "--ianua-brand-primary:#1a73e8") {
+		t.Fatalf("GET /branding.css = %d %q", cssResp.Code, cssResp.Body.String())
+	}
+	bootAfter := h.do(http.MethodGet, "/api/v1/bootstrap", nil, nil)
+	if !strings.Contains(bootAfter.Body.String(), `"site_name":"Acme ID"`) || !strings.Contains(bootAfter.Body.String(), `"footer_text":"Acme Corp Identity"`) {
+		t.Fatalf("bootstrap missing updated branding: %s", bootAfter.Body.String())
+	}
+
+	// Upload logo
+	var lbuf bytes.Buffer
+	lw := multipart.NewWriter(&lbuf)
+	_ = lw.WriteField("csrf", csrf)
+	fw, _ := lw.CreateFormFile("file", "logo.png")
+	_, _ = fw.Write(append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, bytes.Repeat([]byte{2}, 32)...))
+	_ = lw.Close()
+	logoReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/appearance/branding/logo", &lbuf)
+	logoReq.Header.Set("Content-Type", lw.FormDataContentType())
+	logoReq.Header.Set("Origin", "https://id.example.com")
+	for _, c := range h.cookies {
+		if c.MaxAge >= 0 {
+			logoReq.AddCookie(c)
+		}
+	}
+	logoRR := httptest.NewRecorder()
+	h.handler.ServeHTTP(logoRR, logoReq)
+	if logoRR.Code != http.StatusOK || !strings.Contains(logoRR.Body.String(), "/avatars/_branding/") {
+		t.Fatalf("POST branding logo = %d %s", logoRR.Code, logoRR.Body.String())
+	}
+
+	// Delete logo
+	delLogo := h.doJSON(http.MethodDelete, "/api/v1/admin/appearance/branding/logo", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if delLogo.Code != http.StatusOK {
+		t.Fatalf("DELETE branding logo = %d %s", delLogo.Code, delLogo.Body.String())
+	}
+
+	// 3. Theme ZIP export, import, preview render, and delete
+	expRR := h.do(http.MethodGet, "/api/v1/admin/themes/default/export", nil, nil)
+	if expRR.Code != http.StatusOK || !strings.Contains(expRR.Header().Get("Content-Type"), "application/zip") || expRR.Body.Len() < 100 {
+		t.Fatalf("export theme = %d ct=%q len=%d", expRR.Code, expRR.Header().Get("Content-Type"), expRR.Body.Len())
+	}
+
+	var zbuf bytes.Buffer
+	zw := zip.NewWriter(&zbuf)
+	for k, v := range map[string]string{
+		"theme.json":     `{"api_version":2,"mode":"spa","label":"Custom Portal","entry":"index.html"}`,
+		"index.html":     `<!DOCTYPE html><html><head><title>Portal</title><script type="module" src="./assets/entry.js"></script></head><body><div id="custom-spa"></div></body></html>`,
+		"assets/entry.js": `console.log("custom-portal");`,
+	} {
+		w, _ := zw.Create(k)
+		_, _ = w.Write([]byte(v))
+	}
+	_ = zw.Close()
+
+	var ibuf bytes.Buffer
+	iw := multipart.NewWriter(&ibuf)
+	_ = iw.WriteField("csrf", csrf)
+	_ = iw.WriteField("name", "custom-portal")
+	zf, _ := iw.CreateFormFile("file", "custom-portal.zip")
+	_, _ = zf.Write(zbuf.Bytes())
+	_ = iw.Close()
+	impReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/themes/import", &ibuf)
+	impReq.Header.Set("Content-Type", iw.FormDataContentType())
+	impReq.Header.Set("Origin", "https://id.example.com")
+	for _, c := range h.cookies {
+		if c.MaxAge >= 0 {
+			impReq.AddCookie(c)
+		}
+	}
+	impRR := httptest.NewRecorder()
+	h.handler.ServeHTTP(impRR, impReq)
+	if impRR.Code != http.StatusCreated || !strings.Contains(impRR.Body.String(), `"name":"custom-portal"`) {
+		t.Fatalf("import theme = %d %s", impRR.Code, impRR.Body.String())
+	}
+
+	// Render imported Headless v2 SPA theme (must work cleanly even while authenticated or logged out)
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	customLogin := h.do(http.MethodGet, "/login?theme=custom-portal", nil, nil)
+	if customLogin.Code != http.StatusOK ||
+		!strings.Contains(customLogin.Body.String(), `<div id="custom-spa"></div>`) ||
+		!strings.Contains(customLogin.Body.String(), `/themes-assets/custom-portal/entry.js`) ||
+		!strings.Contains(customLogin.Body.String(), `<script id="ianua-context"`) {
+		t.Fatalf("GET /login?theme=custom-portal unexpected:\n%s", customLogin.Body.String())
+	}
+	assetRR := h.do(http.MethodGet, "/themes-assets/custom-portal/entry.js", nil, nil)
+	if assetRR.Code != http.StatusOK || !strings.Contains(assetRR.Body.String(), `custom-portal`) {
+		t.Fatalf("GET /themes-assets/custom-portal/entry.js = %d %s", assetRR.Code, assetRR.Body.String())
+	}
+
+	// Sign back in as admin and delete custom theme
+	lp := h.do(http.MethodGet, "/login", nil, nil)
+	_ = h.do(http.MethodPost, "/login", url.Values{
+		"csrf":     {extractCSRF(t, lp.Body.String())},
+		"email":    {"admin@example.com"},
+		"password": {"StrongPass123"},
+		"altcha":   {"valid-pow"},
+	}, nil)
+	admCSRF := h.bootstrapCSRF(t)
+	delTheme := h.doJSON(http.MethodDelete, "/api/v1/admin/themes/custom-portal", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if delTheme.Code != http.StatusOK {
+		t.Fatalf("DELETE theme = %d %s", delTheme.Code, delTheme.Body.String())
+	}
+	// Built-in theme cannot be deleted
+	delBuiltin := h.doJSON(http.MethodDelete, "/api/v1/admin/themes/aurora", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if delBuiltin.Code != http.StatusBadRequest || decodeAPIError(t, delBuiltin) != "theme_not_custom" {
+		t.Fatalf("DELETE builtin theme = %d %s, want theme_not_custom", delBuiltin.Code, delBuiltin.Body.String())
+	}
+}
+
+func (h *webHarness) bootstrapOwnerID(t *testing.T) string {
+	t.Helper()
+	id, _, _, _ := h.srv.Auth.SiteOwner(context.Background())
+	return id
+}
+
+func TestM3GroupsACLSessionsConsentsInvitesAndPasskeyReauth(t *testing.T) {
+	h := newWebHarness(t, false)
+	ctx := context.Background()
+
+	// Register bootstrap owner
+	regGet := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, regGet.Body.String())},
+		"email":    {"owner@example.com"},
+		"name":     {"Owner"},
+		"password": {"StrongPass123"},
+	}, nil)
+	csrf := h.bootstrapCSRF(t)
+
+	// 1. Groups CRUD
+	gResp := h.doJSON(http.MethodPost, "/api/v1/admin/groups", map[string]any{
+		"name":        "dev-team",
+		"description": "Developers",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if gResp.Code != http.StatusCreated {
+		t.Fatalf("create group = %d %s", gResp.Code, gResp.Body.String())
+	}
+	var gCreated struct {
+		Group struct {
+			ID string `json:"id"`
+		} `json:"group"`
+	}
+	mustDecodeJSON(t, gResp, &gCreated)
+	groupID := gCreated.Group.ID
+
+	// Duplicate group returns 409 group_exists
+	dupG := h.doJSON(http.MethodPost, "/api/v1/admin/groups", map[string]any{
+		"name": "Dev-Team",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if dupG.Code != http.StatusConflict || decodeAPIError(t, dupG) != "group_exists" {
+		t.Fatalf("expected 409 group_exists, got %d %s", dupG.Code, dupG.Body.String())
+	}
+
+	// 2. Settings session TTL update + closing self-registration
+	setBad := h.doJSON(http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+		"registration_enabled":       false,
+		"email_verification_enabled": true,
+		"session_idle_hours":         100,
+		"session_max_hours":          50,
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if setBad.Code != http.StatusBadRequest || decodeAPIError(t, setBad) != "invalid_session_policy" {
+		t.Fatalf("expected invalid_session_policy, got %d %s", setBad.Code, setBad.Body.String())
+	}
+	setOK := h.doJSON(http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+		"registration_enabled":       false,
+		"email_verification_enabled": true,
+		"session_idle_hours":         72,
+		"session_max_hours":          240,
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if setOK.Code != http.StatusOK || !strings.Contains(setOK.Body.String(), `"session_idle_hours":72`) {
+		t.Fatalf("PATCH settings = %d %s", setOK.Code, setOK.Body.String())
+	}
+
+	// 3. Create group-restricted portal app + upload logo
+	clResp := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name":                "Dev Portal",
+		"redirect_uris":              []string{"https://dev.example.com/cb"},
+		"token_endpoint_auth_method": "none",
+		"scope":                      "openid profile email groups",
+		"client_uri":                 "https://dev.example.com",
+		"description":                "Internal dev tools",
+		"show_in_portal":             true,
+		"access_policy":              "groups",
+		"allowed_group_ids":          []string{groupID},
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if clResp.Code != http.StatusCreated {
+		t.Fatalf("create client = %d %s", clResp.Code, clResp.Body.String())
+	}
+	var clCreated struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
+	}
+	mustDecodeJSON(t, clResp, &clCreated)
+	clientID := clCreated.Client.ClientID
+
+	var lbuf bytes.Buffer
+	lw := multipart.NewWriter(&lbuf)
+	_ = lw.WriteField("csrf", csrf)
+	fw, _ := lw.CreateFormFile("file", "app.png")
+	_, _ = fw.Write(append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, bytes.Repeat([]byte{3}, 32)...))
+	_ = lw.Close()
+	logoReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/clients/"+clientID+"/logo", &lbuf)
+	logoReq.Header.Set("Content-Type", lw.FormDataContentType())
+	logoReq.Header.Set("Origin", "https://id.example.com")
+	for _, c := range h.cookies {
+		if c.MaxAge >= 0 {
+			logoReq.AddCookie(c)
+		}
+	}
+	logoRR := httptest.NewRecorder()
+	h.handler.ServeHTTP(logoRR, logoReq)
+	if logoRR.Code != http.StatusOK || !strings.Contains(logoRR.Body.String(), "/avatars/client-") {
+		t.Fatalf("POST client logo = %d %s", logoRR.Code, logoRR.Body.String())
+	}
+
+	// Owner is NOT in dev-team -> /api/v1/me/apps excludes Dev Portal; adding owner exposes it
+	appsBefore := h.do(http.MethodGet, "/api/v1/me/apps", nil, nil)
+	if strings.Contains(appsBefore.Body.String(), clientID) {
+		t.Fatalf("expected restricted app hidden before group membership: %s", appsBefore.Body.String())
+	}
+
+	// 4. Create invitation bound to dev-team + email while public registration is closed
+	invResp := h.doJSON(http.MethodPost, "/api/v1/admin/invitations", map[string]any{
+		"note":             "Invite Bob",
+		"email":            "bob@example.com",
+		"max_uses":         1,
+		"group_ids":        []string{groupID},
+		"expires_in_hours": 24,
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if invResp.Code != http.StatusCreated {
+		t.Fatalf("create invitation = %d %s", invResp.Code, invResp.Body.String())
+	}
+	var invCreated struct {
+		Token string `json:"token"`
+	}
+	mustDecodeJSON(t, invResp, &invCreated)
+
+	// Logout owner and register Bob using invite link
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+
+	// SSR registration page with valid invite shows registration form even though registration_enabled=false
+	invPage := h.do(http.MethodGet, "/registration?invite="+url.QueryEscape(invCreated.Token), nil, nil)
+	if invPage.Code != http.StatusOK || !strings.Contains(invPage.Body.String(), `name="invite"`) || !strings.Contains(invPage.Body.String(), "bob@example.com") {
+		t.Fatalf("GET /registration?invite=... unexpected:\n%s", invPage.Body.String())
+	}
+
+	bobReg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "bob@example.com",
+		"name":     "Bob",
+		"password": "BobPassword123",
+		"invite":   invCreated.Token,
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if bobReg.Code != http.StatusCreated {
+		t.Fatalf("invited registration failed = %d %s", bobReg.Code, bobReg.Body.String())
+	}
+	var bobRegBody struct {
+		NeedsVerification bool `json:"needs_verification"`
+	}
+	mustDecodeJSON(t, bobReg, &bobRegBody)
+	if bobRegBody.NeedsVerification {
+		t.Fatal("bound invite registration should auto-verify email")
+	}
+
+	// Bob IS in dev-team -> /api/v1/me/apps shows Dev Portal with logo & description
+	bobApps := h.do(http.MethodGet, "/api/v1/me/apps", nil, nil)
+	if bobApps.Code != http.StatusOK || !strings.Contains(bobApps.Body.String(), "Dev Portal") || !strings.Contains(bobApps.Body.String(), "/avatars/client-") {
+		t.Fatalf("Bob /api/v1/me/apps = %d %s", bobApps.Code, bobApps.Body.String())
+	}
+
+	// 5. Bob registers a passkey and performs Passkey Reauth (/me/reauth/webauthn/{begin,finish})
+	noPk := h.doJSON(http.MethodPost, "/api/v1/me/reauth/webauthn/begin", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if noPk.Code != http.StatusBadRequest || decodeAPIError(t, noPk) != "no_passkeys" {
+		t.Fatalf("expected no_passkeys before passkey registration, got %d %s", noPk.Code, noPk.Body.String())
+	}
+	bobUser, _ := h.st.GetUserByEmail(ctx, "bob@example.com")
+	bobPK := newWebSoftAuth(t, "id.example.com", "https://id.example.com", true, true)
+	bobPK.userHandle = []byte(bobUser.ID)
+	waBeg := h.doJSON(http.MethodPost, "/api/v1/me/webauthn/begin", map[string]any{"kind": "passkey"}, map[string]string{"X-CSRF-Token": csrf})
+	waCh, waChal := extractChallenge(t, waBeg)
+	_ = h.doJSON(http.MethodPost, "/api/v1/me/webauthn/finish", map[string]any{
+		"challenge_id": waCh,
+		"kind":         "passkey",
+		"name":         "Bob Mac",
+		"credential":   bobPK.createJSON(t, waChal, true),
+	}, map[string]string{"X-CSRF-Token": csrf})
+
+	// Now passkey reauth succeeds
+	reBeg := h.doJSON(http.MethodPost, "/api/v1/me/reauth/webauthn/begin", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if reBeg.Code != http.StatusOK {
+		t.Fatalf("reauth webauthn begin = %d %s", reBeg.Code, reBeg.Body.String())
+	}
+	reCh, reChal := extractChallenge(t, reBeg)
+	reFin := h.doJSON(http.MethodPost, "/api/v1/me/reauth/webauthn/finish", map[string]any{
+		"challenge_id": reCh,
+		"credential":   bobPK.assertJSON(t, reChal, true, 2),
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reFin.Code != http.StatusOK || !strings.Contains(reFin.Body.String(), `"privileged":true`) {
+		t.Fatalf("reauth webauthn finish = %d %s", reFin.Code, reFin.Body.String())
+	}
+
+	// 6. Bob authorizes Dev Portal -> Consent appears in /api/v1/me/consents -> revoke it
+	verifier := "m3-bob-pkce-verifier-0123456789abcdefghijk"
+	sum := sha256.Sum256([]byte(verifier))
+	authRR := h.do(http.MethodGet, "/oauth2/auth?"+url.Values{
+		"client_id":             {clientID},
+		"redirect_uri":          {"https://dev.example.com/cb"},
+		"response_type":         {"code"},
+		"scope":                 {"openid profile email groups"},
+		"state":                 {"st-m3"},
+		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"code_challenge_method": {"S256"},
+	}.Encode(), nil, nil)
+	loc, _ := url.Parse(authRR.Header().Get("Location"))
+	authReqID := loc.Query().Get("auth_req")
+
+	consentPost := h.doJSON(http.MethodPost, "/api/v1/auth/consent", map[string]any{
+		"auth_req": authReqID,
+		"decision": "accept",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if consentPost.Code != http.StatusOK {
+		t.Fatalf("consent accept = %d %s", consentPost.Code, consentPost.Body.String())
+	}
+	consList := h.do(http.MethodGet, "/api/v1/me/consents", nil, nil)
+	if consList.Code != http.StatusOK || !strings.Contains(consList.Body.String(), "Dev Portal") {
+		t.Fatalf("GET /api/v1/me/consents = %d %s", consList.Code, consList.Body.String())
+	}
+	revCons := h.doJSON(http.MethodDelete, "/api/v1/me/consents/"+clientID, map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if revCons.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/v1/me/consents = %d %s", revCons.Code, revCons.Body.String())
+	}
+
+	// 7. Bob opens a second session via password login, lists /me/sessions, cannot revoke current, can revoke others
+	bobCookiesSaved := map[string]*http.Cookie{}
+	for k, v := range h.cookies {
+		bobCookiesSaved[k] = v
+	}
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"email":    "bob@example.com",
+		"password": "BobPassword123",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	sessList := h.do(http.MethodGet, "/api/v1/me/sessions", nil, nil)
+	var sessBody struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Current bool   `json:"current"`
+		} `json:"items"`
+	}
+	mustDecodeJSON(t, sessList, &sessBody)
+	if len(sessBody.Items) < 2 {
+		t.Fatalf("expected >= 2 sessions for Bob, got %+v", sessBody.Items)
+	}
+	var currentID, otherID string
+	for _, it := range sessBody.Items {
+		if it.Current {
+			currentID = it.ID
+		} else {
+			otherID = it.ID
+		}
+	}
+	revCur := h.doJSON(http.MethodDelete, "/api/v1/me/sessions/"+currentID, map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if revCur.Code != http.StatusBadRequest || decodeAPIError(t, revCur) != "cannot_revoke_current_session" {
+		t.Fatalf("expected cannot_revoke_current_session, got %d %s", revCur.Code, revCur.Body.String())
+	}
+	revOther := h.doJSON(http.MethodDelete, "/api/v1/me/sessions/"+otherID, map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	if revOther.Code != http.StatusOK {
+		t.Fatalf("revoke other session = %d %s", revOther.Code, revOther.Body.String())
+	}
+	_ = bobCookiesSaved
+
+	// 8. Admin role promotion & ACL denial on /consent when user is NOT in allowed group
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"email":    "owner@example.com",
+		"password": "StrongPass123",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	admCSRF := h.bootstrapCSRF(t)
+
+	// Owner denied on /consent for group-restricted Dev Portal
+	authDeniedRR := h.do(http.MethodGet, "/oauth2/auth?"+url.Values{
+		"client_id":             {clientID},
+		"redirect_uri":          {"https://dev.example.com/cb"},
+		"response_type":         {"code"},
+		"scope":                 {"openid profile email"},
+		"state":                 {"st-deny"},
+		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"code_challenge_method": {"S256"},
+	}.Encode(), nil, nil)
+	dLoc, _ := url.Parse(authDeniedRR.Header().Get("Location"))
+	deniedAuthReqID := dLoc.Query().Get("auth_req")
+	consentDenied := h.do(http.MethodGet, "/consent?auth_req="+url.QueryEscape(deniedAuthReqID), nil, nil)
+	if consentDenied.Code != http.StatusForbidden || !strings.Contains(consentDenied.Body.String(), "group_access_denied") {
+		t.Fatalf("expected 403 group_access_denied on /consent, got %d %s", consentDenied.Code, consentDenied.Body.String())
+	}
+
+	// Owner promotes Bob to admin and deletes invitation
+	roleResp := h.doJSON(http.MethodPatch, "/api/v1/admin/users/"+bobUser.ID+"/role", map[string]any{
+		"role": "admin",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if roleResp.Code != http.StatusOK || !strings.Contains(roleResp.Body.String(), `"is_admin":true`) {
+		t.Fatalf("promote Bob role = %d %s", roleResp.Code, roleResp.Body.String())
+	}
+}
+
+func TestMilestone4EndToEndFlows(t *testing.T) {
+	h := newWebHarness(t, false)
+	csrf := h.bootstrapCSRF(t)
+
+	// 1. Register owner & promote email login setting
+	reg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner@example.com",
+		"name":     "Owner",
+		"password": "StrongPass123",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("owner reg = %d %s", reg.Code, reg.Body.String())
+	}
+	admCSRF := h.bootstrapCSRF(t)
+
+	// Disabled by default -> 403 email_login_disabled
+	disResp := h.doJSON(http.MethodPost, "/api/v1/auth/email-login/request", map[string]any{
+		"email": "owner@example.com",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if disResp.Code != http.StatusForbidden || decodeAPIError(t, disResp) != "email_login_disabled" {
+		t.Fatalf("expected 403 email_login_disabled, got %d %s", disResp.Code, disResp.Body.String())
+	}
+
+	// Enable email_login_enabled via /api/v1/admin/settings
+	setResp := h.doJSON(http.MethodPatch, "/api/v1/admin/settings", map[string]any{
+		"registration_enabled":       true,
+		"email_verification_enabled": false,
+		"email_login_enabled":        true,
+		"session_idle_hours":         168,
+		"session_max_hours":          720,
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if setResp.Code != http.StatusOK || !strings.Contains(setResp.Body.String(), `"email_login_enabled":true`) {
+		t.Fatalf("settings patch = %d %s", setResp.Code, setResp.Body.String())
+	}
+
+	// 2. Hybrid Config Center (S3, GateCHA, SMTP) + reset to .env
+	s3Patch := h.doJSON(http.MethodPatch, "/api/v1/admin/config/s3", map[string]any{
+		"endpoint":   "https://s3.custom.local",
+		"bucket":     "ianua-bkt",
+		"region":     "us-east-1",
+		"access_key": "ak-custom",
+		"secret_key": "sk-super-secret",
+		"public_url": "https://cdn.custom.local",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if s3Patch.Code != http.StatusOK || strings.Contains(s3Patch.Body.String(), "sk-super-secret") {
+		t.Fatalf("s3 patch must succeed without echoing secret: %d %s", s3Patch.Code, s3Patch.Body.String())
+	}
+	if !strings.Contains(s3Patch.Body.String(), `"source":"database"`) || !strings.Contains(s3Patch.Body.String(), `"has_secret_key":true`) {
+		t.Fatalf("unexpected s3 config payload: %s", s3Patch.Body.String())
+	}
+	s3Test := h.doJSON(http.MethodPost, "/api/v1/admin/config/s3/test", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if s3Test.Code != http.StatusOK {
+		t.Fatalf("s3 test = %d %s", s3Test.Code, s3Test.Body.String())
+	}
+	s3Reset := h.doJSON(http.MethodPatch, "/api/v1/admin/config/s3", map[string]any{"reset_to_env": true}, map[string]string{"X-CSRF-Token": admCSRF})
+	if s3Reset.Code != http.StatusOK || !strings.Contains(s3Reset.Body.String(), `"source":"none"`) {
+		t.Fatalf("s3 reset = %d %s", s3Reset.Code, s3Reset.Body.String())
+	}
+
+	// GateCHA patch + test via mocked HTTP client (keeping publicURL/internalURL before enabling captcha check globally)
+	h.srv.Captcha.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			b := `{"challenge":"abc","salt":"xyz"}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(b)), Header: make(http.Header)}, nil
+		}),
+	}
+	gcPatch := h.doJSON(http.MethodPatch, "/api/v1/admin/config/gatecha", map[string]any{
+		"public_url":   "https://cap.custom.local",
+		"internal_url": "http://cap.internal",
+		"api_key":      "gk_secret_123",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if gcPatch.Code != http.StatusOK || strings.Contains(gcPatch.Body.String(), "gk_secret_123") {
+		t.Fatalf("gatecha patch = %d %s", gcPatch.Code, gcPatch.Body.String())
+	}
+	gcTest := h.doJSON(http.MethodPost, "/api/v1/admin/config/gatecha/test", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if gcTest.Code != http.StatusOK {
+		t.Fatalf("gatecha test = %d %s", gcTest.Code, gcTest.Body.String())
+	}
+	_ = h.doJSON(http.MethodPatch, "/api/v1/admin/config/gatecha", map[string]any{"reset_to_env": true}, map[string]string{"X-CSRF-Token": admCSRF})
+
+	// SMTP config stores masked URI and clears safely on reset
+	smtpPatch := h.doJSON(http.MethodPatch, "/api/v1/admin/config/smtp", map[string]any{
+		"smtp_uri":  "smtp://alice:verysecret@mail.example.com:587",
+		"smtp_from": "noreply@example.com",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if smtpPatch.Code != http.StatusOK || strings.Contains(smtpPatch.Body.String(), "verysecret") || !strings.Contains(smtpPatch.Body.String(), "********") {
+		t.Fatalf("smtp patch should mask password: %d %s", smtpPatch.Code, smtpPatch.Body.String())
+	}
+
+	// 3. Key rotation & SQLite hot backup endpoints
+	keysBefore := h.do(http.MethodGet, "/api/v1/admin/ops/keys", nil, nil)
+	if keysBefore.Code != http.StatusOK {
+		t.Fatalf("GET ops/keys = %d", keysBefore.Code)
+	}
+	rotResp := h.doJSON(http.MethodPost, "/api/v1/admin/ops/keys/rotate", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if rotResp.Code != http.StatusOK {
+		t.Fatalf("rotate key = %d %s", rotResp.Code, rotResp.Body.String())
+	}
+	var rotBody struct {
+		ActiveKID string `json:"active_kid"`
+		Items     []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"items"`
+	}
+	mustDecodeJSON(t, rotResp, &rotBody)
+	if len(rotBody.Items) != 2 {
+		t.Fatalf("expected 2 keys after rotate, got %+v", rotBody.Items)
+	}
+	// Deleting active key -> 400 active_key_protected
+	delActive := h.doJSON(http.MethodDelete, "/api/v1/admin/ops/keys/"+rotBody.ActiveKID, map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if delActive.Code != http.StatusBadRequest || decodeAPIError(t, delActive) != "active_key_protected" {
+		t.Fatalf("expected 400 active_key_protected, got %d %s", delActive.Code, delActive.Body.String())
+	}
+	// Deleting verify_only key succeeds
+	var verifyOnlyID string
+	for _, it := range rotBody.Items {
+		if it.Status == "verify_only" {
+			verifyOnlyID = it.ID
+		}
+	}
+	delOld := h.doJSON(http.MethodDelete, "/api/v1/admin/ops/keys/"+verifyOnlyID, map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if delOld.Code != http.StatusOK {
+		t.Fatalf("delete verify_only key = %d %s", delOld.Code, delOld.Body.String())
+	}
+
+	// Backup download returns valid SQLite header
+	bkResp := h.doJSON(http.MethodPost, "/api/v1/admin/ops/backup", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if bkResp.Code != http.StatusOK || !strings.HasPrefix(bkResp.Body.String(), "SQLite format 3") {
+		t.Fatalf("backup response invalid: code=%d len=%d", bkResp.Code, bkResp.Body.Len())
+	}
+
+	// 4. Audit logs & user activity reflect recorded actions; email passwordless magic link GET doesn't burn token
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	guestCSRF := h.bootstrapCSRF(t)
+	h.lastMailCode = ""
+	h.lastMagicURL = ""
+	reqLogin := h.doJSON(http.MethodPost, "/api/v1/auth/email-login/request", map[string]any{
+		"email": "owner@example.com",
+	}, map[string]string{"X-CSRF-Token": guestCSRF})
+	if reqLogin.Code != http.StatusOK || h.lastMagicURL == "" {
+		t.Fatalf("email-login request = %d %s magic=%q", reqLogin.Code, reqLogin.Body.String(), h.lastMagicURL)
+	}
+	uMagic, _ := url.Parse(h.lastMagicURL)
+	rawTok := uMagic.Query().Get("token")
+
+	// GET confirmation page does NOT consume token or set session cookie
+	getMagic := h.do(http.MethodGet, "/login?mode=magic&token="+url.QueryEscape(rawTok), nil, nil)
+	if getMagic.Code != http.StatusOK || !strings.Contains(getMagic.Body.String(), "email-magic-confirm") {
+		t.Fatalf("GET magic confirm page = %d %s", getMagic.Code, getMagic.Body.String())
+	}
+	if _, ok := h.cookies[SessionCookie]; ok {
+		t.Fatal("GET magic link page must NOT issue session cookie")
+	}
+
+	// POST confirm consumes token and signs in owner
+	confMagic := h.doJSON(http.MethodPost, "/api/v1/auth/email-login/confirm", map[string]any{
+		"token": rawTok,
+	}, map[string]string{"X-CSRF-Token": guestCSRF})
+	if confMagic.Code != http.StatusOK || !strings.Contains(confMagic.Body.String(), `"status":"authenticated"`) {
+		t.Fatalf("magic confirm = %d %s", confMagic.Code, confMagic.Body.String())
+	}
+
+	// Check /api/v1/me/activity & /api/v1/admin/audit
+	actResp := h.do(http.MethodGet, "/api/v1/me/activity", nil, nil)
+	if actResp.Code != http.StatusOK || !strings.Contains(actResp.Body.String(), "auth.login.email_magic") {
+		t.Fatalf("GET /api/v1/me/activity = %d %s", actResp.Code, actResp.Body.String())
+	}
+	audResp := h.do(http.MethodGet, "/api/v1/admin/audit?action=admin.oidc_key", nil, nil)
+	if audResp.Code != http.StatusOK || !strings.Contains(audResp.Body.String(), "admin.oidc_key.rotate") {
+		t.Fatalf("GET /api/v1/admin/audit = %d %s", audResp.Code, audResp.Body.String())
 	}
 }

@@ -2,11 +2,16 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	icrypto "ianua/internal/crypto"
@@ -18,17 +23,75 @@ const (
 	SessionCookie = "ianua_session"
 	CSRFCookie    = "ianua_csrf"
 	MFACookie     = "ianua_mfa"
+	LocaleCookie  = "ianua_locale"
 )
+
+type cspNonceKey struct{}
+
+var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func generateCSPNonce() string {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(buf[:])
+}
+
+func (s *Server) cspNonce(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	v, _ := r.Context().Value(cspNonceKey{}).(string)
+	return v
+}
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nonce := generateCSPNonce()
+		r = r.WithContext(context.WithValue(r.Context(), cspNonceKey{}, nonce))
+
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cache-Control", "no-store, must-revalidate")
+		h.Set("Content-Security-Policy", s.buildCSPHeader(nonce))
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) buildCSPHeader(nonce string) string {
+	styleDirective := "'self'"
+	if nonce != "" {
+		styleDirective = "'self' 'nonce-" + nonce + "'"
+	}
+	imgSrc := "img-src 'self' data: blob: https:"
+	if !s.Cfg.SecureCookies() {
+		imgSrc += " http:"
+	}
+	connectSrc := "connect-src 'self'"
+	workerSrc := "worker-src 'self' blob:"
+	if s.Captcha != nil && s.Captcha.Enabled() {
+		if capOrigin := originOf(s.Captcha.GetPublicURL()); capOrigin != "" && !strings.EqualFold(capOrigin, originOf(s.Cfg.PublicBaseURL)) {
+			connectSrc += " " + capOrigin
+		}
+		workerSrc += " data:"
+	}
+	return strings.Join([]string{
+		"default-src 'self'",
+		"script-src 'self'",
+		"style-src " + styleDirective,
+		"style-src-elem " + styleDirective,
+		"style-src-attr 'unsafe-inline'",
+		imgSrc,
+		"font-src 'self' data:",
+		connectSrc,
+		workerSrc,
+		"object-src 'none'",
+		"base-uri 'self'",
+		"frame-ancestors 'none'",
+	}, "; ")
 }
 
 func (s *Server) currentSession(r *http.Request) (*store.Session, *store.User) {
@@ -43,7 +106,12 @@ func (s *Server) currentSession(r *http.Request) (*store.Session, *store.User) {
 	return sess, user
 }
 
-func (s *Server) setSessionCookie(w http.ResponseWriter, rawToken string) {
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string) {
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	_, maxHours := s.Auth.SessionPolicy(ctx)
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookie,
 		Value:    rawToken,
@@ -51,7 +119,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, rawToken string) {
 		HttpOnly: true,
 		Secure:   s.Cfg.SecureCookies(),
 		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(s.AuthSessionMaxAge().Seconds()),
+		MaxAge:   maxHours * 3600,
 	})
 }
 
@@ -299,18 +367,91 @@ func (s *Server) userView(u *store.User) *ui.UserView {
 	}
 }
 
+func (s *Server) detectLocale(r *http.Request) string {
+	if r != nil {
+		if c, err := r.Cookie(LocaleCookie); err == nil {
+			switch strings.TrimSpace(c.Value) {
+			case "en-US", "en":
+				return "en-US"
+			case "zh-CN", "zh":
+				return "zh-CN"
+			}
+		}
+		al := strings.ToLower(strings.TrimSpace(r.Header.Get("Accept-Language")))
+		if al != "" {
+			enIdx := strings.Index(al, "en")
+			zhIdx := strings.Index(al, "zh")
+			if enIdx >= 0 && (zhIdx < 0 || enIdx < zhIdx) {
+				return "en-US"
+			}
+		}
+	}
+	return "zh-CN"
+}
+
+func (s *Server) branding(ctx context.Context) ui.Branding {
+	b := ui.Branding{
+		SiteName: s.Cfg.SiteName,
+	}
+	if m, err := s.Store.GetAllSettings(ctx); err == nil {
+		if v := strings.TrimSpace(m[store.SettingBrandSiteName]); v != "" {
+			b.SiteName = v
+		}
+		if v := strings.TrimSpace(m[store.SettingBrandLogoURL]); v != "" {
+			b.LogoURL = v
+		}
+		if v := strings.TrimSpace(m[store.SettingBrandPrimaryColor]); hexColorRe.MatchString(v) {
+			b.PrimaryColor = strings.ToLower(v)
+		}
+		if v := strings.TrimSpace(m[store.SettingBrandFooterText]); v != "" {
+			b.FooterText = v
+		}
+	}
+	if b.SiteName == "" {
+		b.SiteName = "ianua"
+	}
+	if b.FooterText == "" {
+		b.FooterText = b.SiteName + " 统一身份认证"
+	}
+	sum := sha256.Sum256([]byte(b.SiteName + "\x00" + b.LogoURL + "\x00" + b.PrimaryColor + "\x00" + b.FooterText))
+	b.Version = hex.EncodeToString(sum[:4])
+	return b
+}
+
+func (s *Server) handleBrandingCSS(w http.ResponseWriter, r *http.Request) {
+	b := s.branding(r.Context())
+	etag := `"` + b.Version + `"`
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", etag)
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if hexColorRe.MatchString(b.PrimaryColor) {
+		_, _ = w.Write([]byte(":root{--ianua-brand-primary:" + b.PrimaryColor + ";}\n"))
+		return
+	}
+	_, _ = w.Write([]byte("/* default branding */\n"))
+}
+
 func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, kind string) *ui.PageData {
+	ctx := r.Context()
+	b := s.branding(ctx)
 	return &ui.PageData{
 		Title:                    title,
 		Kind:                     kind,
-		SiteName:                 s.Cfg.SiteName,
+		SiteName:                 b.SiteName,
+		Branding:                 b,
+		CSPNonce:                 s.cspNonce(r),
+		Locale:                   s.detectLocale(r),
 		CSRF:                     s.csrfToken(w, r),
-		SiteUninitialized:        s.Auth.SiteUninitialized(r.Context()),
-		RegistrationEnabled:      s.Auth.RegistrationEnabled(r.Context()),
-		EmailVerificationEnabled: s.Auth.EmailVerificationEnabled(r.Context()),
+		SiteUninitialized:        s.Auth.SiteUninitialized(ctx),
+		RegistrationEnabled:      s.Auth.RegistrationEnabled(ctx),
+		EmailVerificationEnabled: s.Auth.EmailVerificationEnabled(ctx),
+		EmailLoginEnabled:        s.Auth.EmailLoginEnabled(ctx),
 		CaptchaEnabled:           s.Captcha.Enabled(),
 		CaptchaChallenge:         s.Captcha.ChallengeURL(),
-		S3Enabled:                true,
 		Theme:                    s.pickTheme(w, r, ""),
 	}
 }

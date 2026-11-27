@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"slices"
@@ -35,14 +36,19 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		d := s.newPageData(w, r, "授权请求失效", "error")
 		d.Error = "该授权请求已过期或无效，请返回应用重新发起登录。"
-		s.UI.Render(w, "error.html", d)
+		s.renderAuthPage(w, r, "error.html", d)
 		return
 	}
 	client, err := s.Store.GetClient(ctx, ar.ClientID)
 	if err != nil {
 		d := s.newPageData(w, r, "应用不存在", "error")
 		d.Error = "未找到请求授权的 OIDC 客户端。"
-		s.UI.Render(w, "error.html", d)
+		s.renderAuthPage(w, r, "error.html", d)
+		return
+	}
+
+	if !s.checkClientAccess(ctx, user.ID, client.ClientID) {
+		s.renderClientAccessDenied(w, r, ar, client)
 		return
 	}
 
@@ -69,7 +75,7 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		d.Session = &ui.SessionView{ID: sess.ID, Identity: uv}
 		d.Identity = uv.Traits
 		d.Theme = s.pickTheme(w, r, client.ClientID)
-		s.UI.Render(w, "consent.html", d)
+		s.renderAuthPage(w, r, "consent.html", d)
 		return
 	}
 
@@ -107,7 +113,32 @@ func (s *Server) hasValidConsent(r *http.Request, userID, clientID string, reque
 	return true
 }
 
+func (s *Server) checkClientAccess(ctx context.Context, userID, clientID string) bool {
+	allowed, err := s.Store.UserAllowedForClient(ctx, userID, clientID)
+	return err == nil && allowed
+}
+
+func (s *Server) renderClientAccessDenied(w http.ResponseWriter, r *http.Request, ar *store.OIDCAuthRequest, client *store.OIDCClient) {
+	if ar != nil && slices.Contains(ar.Prompt, "none") {
+		s.redirectOIDCError(w, r, ar, "access_denied", "user is not in an allowed group")
+		return
+	}
+	d := s.newPageData(w, r, "无权访问", "error")
+	if client != nil {
+		d.Subtitle = clientDisplayLabel(client)
+		d.Theme = s.pickTheme(w, r, client.ClientID)
+	}
+	d.ErrCode = "group_access_denied"
+	d.Error = "您当前所属分组无权访问此应用（" + clientDisplayLabel(client) + "），请联系管理员开通权限。"
+	s.renderAuthPageStatus(w, r, http.StatusForbidden, "error.html", d)
+}
+
 func (s *Server) completeAndCallback(w http.ResponseWriter, r *http.Request, sess *store.Session, ar *store.OIDCAuthRequest) {
+	if !s.checkClientAccess(r.Context(), sess.UserID, ar.ClientID) {
+		client, _ := s.Store.GetClient(r.Context(), ar.ClientID)
+		s.renderClientAccessDenied(w, r, ar, client)
+		return
+	}
 	scopes := ar.Scopes
 	if len(scopes) == 0 {
 		scopes = []string{"openid"}
@@ -115,7 +146,7 @@ func (s *Server) completeAndCallback(w http.ResponseWriter, r *http.Request, ses
 	if err := s.Store.CompleteAuthRequest(r.Context(), ar.ID, sess.UserID, sess.ID, sess.AuthenticatedAt, sess.AMR, sess.AAL, scopes); err != nil {
 		d := s.newPageData(w, r, "授权失败", "error")
 		d.Error = err.Error()
-		s.UI.Render(w, "error.html", d)
+		s.renderAuthPage(w, r, "error.html", d)
 		return
 	}
 	ctx := op.ContextWithIssuer(r.Context(), s.Cfg.OIDCIssuer)
@@ -129,7 +160,7 @@ func (s *Server) redirectOIDCError(w http.ResponseWriter, r *http.Request, ar *s
 	if err != nil {
 		d := s.newPageData(w, r, "授权拒绝", "error")
 		d.Error = desc
-		s.UI.Render(w, "error.html", d)
+		s.renderAuthPage(w, r, "error.html", d)
 		return
 	}
 	q := u.Query()

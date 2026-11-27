@@ -1,6 +1,8 @@
 package web
 
 import (
+	"io/fs"
+
 	"github.com/zitadel/oidc/v3/pkg/op"
 	"ianua/internal/auth"
 	"ianua/internal/captcha"
@@ -11,7 +13,7 @@ import (
 	"ianua/internal/ui"
 )
 
-// Server wires all HTTP handlers (OIDC endpoints, portal UI, and admin panel).
+// Server wires all HTTP handlers (OIDC endpoints, portal UI, SPA, and API).
 type Server struct {
 	Cfg          *config.Config
 	Store        *store.Store
@@ -19,6 +21,7 @@ type Server struct {
 	Captcha      *captcha.Verifier
 	S3           *is3.Client
 	UI           *ui.Renderer
+	WebDistFS    fs.FS
 	OIDCProvider *op.Provider
 	OIDCStorage  *iooidc.Storage
 }
