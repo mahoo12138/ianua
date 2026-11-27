@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +30,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) >= 2 && !strings.HasPrefix(os.Args[1], "-") {
+		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
+	}
+
 	health := flag.Bool("health", false, "probe local /healthz and exit")
 	flag.Parse()
 
@@ -100,16 +106,30 @@ func main() {
 		}
 	}()
 
-	srvHandler := (&web.Server{
+	var webDistFS fs.FS
+	if cfg.DevMode {
+		webDistFS = os.DirFS("web/dist")
+	} else {
+		sub, err := fs.Sub(EmbedWebDist, "web/dist")
+		if err != nil {
+			log.Fatalf("加载 SPA 静态资源失败: %v", err)
+		}
+		webDistFS = sub
+	}
+
+	webSrv := &web.Server{
 		Cfg:          cfg,
 		Store:        st,
 		Auth:         authSvc,
 		Captcha:      capVerifier,
 		S3:           s3Client,
 		UI:           renderer,
+		WebDistFS:    webDistFS,
 		OIDCProvider: oidcProv,
 		OIDCStorage:  oidcStore,
-	}).Handler()
+	}
+	webSrv.ApplyRuntimeConfig(context.Background())
+	srvHandler := webSrv.Handler()
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
