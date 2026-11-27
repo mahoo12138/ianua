@@ -2,24 +2,25 @@
     <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
     {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
 
-    {{if .Msg}}<div class="notice">{{.Msg}}</div>{{end}}
-    {{if .ErrMsg}}<div class="block">{{.ErrMsg}}</div>{{end}}
+    <div class="notice" data-ianua-msg{{if not .Msg}} hidden{{end}}>{{.Msg}}</div>
+    <div class="block" data-ianua-error{{if not .ErrMsg}} hidden{{end}}>{{.ErrMsg}}</div>
 
     {{if .EmailVerified}}
     <div class="notice">您的邮箱（{{.Email}}）已完成验证。</div>
-    <a class="btn" href="{{.Prefix}}/" style="display:grid;place-items:center;text-decoration:none">进入身份中心</a>
+    <a class="btn btn-link" href="{{.Prefix}}/">进入身份中心</a>
     {{else}}
     <p class="hint">请输入发送至 <b>{{.Email}}</b> 的 6 位邮箱验证码以完成验证。</p>
-    <form action="{{.Prefix}}/verification" method="post" novalidate>
+    <form action="{{.Prefix}}/verification" method="post" data-ianua-form="verification-confirm" novalidate>
       {{template "csrf" .}}
       <input type="hidden" name="action" value="confirm">
+      {{if .AuthReqID}}<input type="hidden" name="auth_req" value="{{.AuthReqID}}">{{end}}
       <div class="field">
         <label class="label" for="f_code">验证码</label>
         <input class="input" id="f_code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" autofocus required>
       </div>
       <button class="btn" type="submit">验证邮箱</button>
     </form>
-    <form action="{{.Prefix}}/verification" method="post" style="margin-top:10px">
+    <form class="mt-sm" action="{{.Prefix}}/verification" method="post" data-ianua-form="verification-resend">
       {{template "csrf" .}}
       <input type="hidden" name="action" value="resend">
       <button class="btn ghost" type="submit">重新发送验证码</button>

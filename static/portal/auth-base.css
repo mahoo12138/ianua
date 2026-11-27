@@ -1,0 +1,61 @@
+altcha-widget .altcha-footer {
+  display: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.btn-link {
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+}
+
+.mt-sm {
+  margin-top: 10px;
+}
+
+.mt-md {
+  margin-top: 16px;
+}
+
+.mt-lg {
+  margin-top: 18px;
+}
+
+.mb-md {
+  margin-bottom: 16px;
+}
+
+.details-summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.mono-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 6px;
+  display: block;
+}
+
+ianua-captcha,
+ianua-passkey-button,
+ianua-mfa-webauthn-button,
+ianua-oauth-buttons {
+  display: block;
+}
+
+.ianua-oauth-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}

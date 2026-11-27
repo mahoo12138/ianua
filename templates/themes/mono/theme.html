@@ -1,134 +1,36 @@
 {{define "head"}}<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="{{if eq .Locale "en-US"}}en{{else}}zh-CN{{end}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
-<title>{{.Title}} · {{.SiteName}}</title>
-<style>
-:root{
-  --bg:#faf9f7; --bg2:#f2f1ec; --card:#faf9f7; --card-2:#faf9f7; --line:#e6e4db; --line-2:#c9c6ba;
-  --fg:#1c1b15; --fg2:#4b4a40; --muted:#8f8b7c;
-  --brand:#1c1b15; --brand-hi:#000000; --brand-soft:#f2f1ec; --ring:rgba(28,27,21,.16);
-  --btn-bg:#1c1b15; --btn-fg:#faf9f7; --btn-hi:#000000;
-  --err:#a3271f; --err-bg:#f7ebe7; --ok:#2e6b4f;
-  --shadow:none;
-}
-@media (prefers-color-scheme: dark){
-  :root{
-    --bg:#161511; --bg2:#1e1d18; --card:#161511; --card-2:#161511; --line:#33312a; --line-2:#4a4739;
-    --fg:#ecebe2; --fg2:#bdbaae; --muted:#8c897c;
-    --brand:#ecebe2; --brand-hi:#ffffff; --brand-soft:#23221c; --ring:rgba(236,235,226,.2);
-    --btn-bg:#ecebe2; --btn-fg:#161511; --btn-hi:#ffffff;
-    --err:#ff9d95; --err-bg:#2c1a17; --ok:#5fd6a4;
-  }
-}
-*{box-sizing:border-box}
-html,body{height:100%}
-body{
-  margin:0; color:var(--fg); background:var(--bg);
-  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC","Source Han Sans SC","WenQuanYi Micro Hei",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
-  font-size:15px; line-height:1.55; -webkit-font-smoothing:antialiased;
-  display:flex; align-items:flex-start; justify-content:center; padding:13vh 20px 60px;
-}
-/* min-width:0 必须加：flex 子项默认 min-width:auto，会被长文本撑出视口 */
-.wrap{position:relative; width:100%; max-width:400px; min-width:0}
-/* 纸感：去掉容器，只留排版与细线 */
-.card{background:none; border:0; padding:0; box-shadow:none; max-width:100%; overflow-wrap:break-word}
-.brand{display:flex; align-items:center; gap:10px; color:var(--fg); margin-bottom:36px}
-.wordmark{font-size:12.5px; font-weight:650; letter-spacing:.18em; text-transform:uppercase; color:var(--fg2)}
-.wordmark b{color:var(--fg); font-weight:750}
-h1.title{font-size:28px; line-height:1.2; margin:0 0 8px; letter-spacing:-.02em; font-weight:700}
-h1.title.solo{margin-bottom:24px;}
-p.sub{margin:0 0 26px; font-size:14px; color:var(--muted); word-break:break-word}
-.field{margin-bottom:20px}
-h2.grp{
-  font-size:11px; font-weight:680; letter-spacing:.12em; text-transform:uppercase;
-  color:var(--muted); margin:22px 0 12px; padding-top:16px; border-top:1px solid var(--line);
-}
-h2.grp:first-of-type{margin-top:2px; padding-top:0; border-top:0}
-.grp-note{font-size:12.5px; color:var(--muted); margin:-4px 0 14px; line-height:1.6}
-.label{display:block; font-size:12px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin-bottom:7px}
-.input{
-  width:100%; height:42px; padding:0 2px; font-size:15.5px; font-family:inherit;
-  color:var(--fg); background:transparent; border:0; border-bottom:1px solid var(--line-2); border-radius:0;
-  transition:border-color .15s ease;
-}
-.input:focus{outline:none; border-bottom-color:var(--fg); box-shadow:none}
-.input::placeholder{color:var(--muted)}
-.check{display:flex; align-items:center; gap:9px; font-size:14px; color:var(--fg2); margin:2px 0 18px; cursor:pointer}
-.check input{width:16px; height:16px; accent-color:var(--fg); margin:0}
-.btn{
-  width:100%; height:46px; border:0; border-radius:2px; cursor:pointer;
-  font-family:inherit; font-size:15px; font-weight:640; letter-spacing:.02em;
-  background:var(--btn-bg); color:var(--btn-fg);
-  transition:opacity .15s ease, transform .06s ease;
-}
-.btn:hover{background:var(--btn-hi)}
-.btn:active{transform:translateY(1px)}
-.btn.ghost{background:transparent; border:1px solid var(--line-2); color:var(--fg); font-weight:560}
-.btn.ghost:hover{background:var(--bg2)}
-.btn.keybtn{display:inline-flex; align-items:center; justify-content:center; gap:9px}
-.btn.keybtn svg{width:16px; height:16px; flex:none; opacity:.9}
-.or{display:flex; align-items:center; gap:12px; margin:18px 0 16px; color:var(--muted); font-size:12px; letter-spacing:.04em}
-.or::before, .or::after{content:""; height:1px; background:var(--line); flex:1}
-.row{display:flex; gap:10px}
-.note{font-size:12.5px; margin:6px 0 0; color:var(--muted)}
-.note.err{color:var(--err)}
-.hint{font-size:13.5px; color:var(--fg2); margin:0 0 16px; line-height:1.65}
-.block{
-  padding:12px 14px; border-radius:2px; font-size:13.5px; margin-bottom:18px;
-  background:var(--err-bg); color:var(--err); border-left:2px solid var(--err);
-}
-.notice{
-  padding:12px 14px; font-size:13px; line-height:1.65; margin:0 0 18px;
-  background:var(--bg2); color:var(--fg2); border-left:2px solid var(--line-2);
-}
-.links{display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:26px; padding-top:18px; border-top:1px solid var(--line)}
-.links a{font-size:13.5px; color:var(--fg); text-decoration:underline; text-underline-offset:3px; text-decoration-color:var(--line-2)}
-.links a:hover{text-decoration-color:var(--fg)}
-.scopes{list-style:none; padding:0; margin:0 0 22px; display:grid; gap:0}
-.scopes li{display:flex; gap:10px; padding:12px 2px; border:0; border-bottom:1px solid var(--line); border-radius:0; background:none}
-.scopes svg{flex:0 0 18px; margin-top:1px; color:var(--fg)}
-.scopes .t{font-size:14px; font-weight:600; color:var(--fg)}
-.scopes .d{font-size:12.5px; color:var(--muted); margin-top:1px}
-.qr{text-align:center; margin-bottom:16px}
-.qr img{width:172px; height:172px; padding:8px; background:#fff; border:1px solid var(--line); border-radius:0; display:block; margin:0 auto}
-.ident{display:flex; align-items:center; gap:12px; padding:14px 2px; border:0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); border-radius:0; background:none; margin-bottom:18px}
-.avatar{
-  position:relative; overflow:hidden;
-  width:40px; height:40px; flex:0 0 40px; border-radius:2px; display:grid; place-items:center;
-  background:var(--fg); color:var(--bg); font-weight:700; font-size:15px; text-transform:uppercase;
-}
-.avatar-img{position:absolute; inset:0; width:100%; height:100%; object-fit:cover}
-.ident .n{font-size:14.5px; font-weight:600}
-.ident .e{font-size:12.5px; color:var(--muted); word-break:break-all}
-.foot{margin-top:30px; font-size:12px; color:var(--muted); text-align:left; line-height:1.7; overflow-wrap:anywhere}
-.foot code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; color:var(--fg2)}
-@media (max-width:420px){
-  body{padding-top:9vh}
-  h1.title{font-size:24px}
-}
-</style>
+<meta name="csp-nonce" content="{{.CSPNonce}}">
+<title>{{.Title}} · {{.Branding.SiteName}}</title>
+<link rel="stylesheet" href="{{.Prefix}}/branding.css{{if .Branding.Version}}?v={{.Branding.Version}}{{end}}">
+<link rel="stylesheet" href="{{portalAssetURL .Prefix "auth-base.css"}}">
+<link rel="stylesheet" href="{{assetURL .Prefix "mono" "theme.css"}}">
 </head>
 <body>
 <main class="wrap">
   <div class="card">
     <div class="brand">
-      <!-- mono 版 logo：一扇「门」（ianua 即拉丁语「门」） -->
+      {{if .Branding.LogoURL}}<img class="brand-logo" src="{{.Branding.LogoURL}}" alt="">{{else}}
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
         <rect x="4" y="2.5" width="16" height="19" rx="1"/>
         <circle cx="16.2" cy="12" r="1.3" fill="currentColor" stroke="none"/>
-      </svg>
-      <span class="wordmark"><b>{{.SiteName}}</b></span>
+      </svg>{{end}}
+      <span class="wordmark"><b>{{.Branding.SiteName}}</b></span>
     </div>
 {{end}}
 
 {{define "foot"}}
-    <p class="foot">{{.SiteName}} 统一身份认证</p>
+    <p class="foot">{{.Branding.FooterText}}</p>
   </div>
 </main>
+<script id="ianua-context" type="application/json">{{.ContextJSON}}</script>
+<script src="{{portalAssetURL .Prefix "ianua-auth.js"}}" defer></script>
+{{if and .CaptchaEnabled (or (eq .Kind "login") (eq .Kind "registration") (and (eq .Kind "recovery") (ne .RecoveryStep "confirm")))}}<script src="{{portalAssetURL .Prefix "altcha.min.js"}}" defer></script>{{end}}
 </body>
 </html>
 {{end}}

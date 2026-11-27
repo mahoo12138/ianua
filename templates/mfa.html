@@ -1,24 +1,22 @@
 {{template "head" .}}
-    {{if .MFAHasWebAuthn}}<script src="{{.Prefix}}/portal-assets/webauthn.js" defer></script>{{end}}
     <h1 class="title{{if not .Subtitle}} solo{{end}}">{{.Title}}</h1>
     {{if .Subtitle}}<p class="sub">{{.Subtitle}}</p>{{end}}
 
-    {{if .Msg}}<div class="notice">{{.Msg}}</div>{{end}}
-    {{if .ErrMsg}}<div class="block">{{.ErrMsg}}</div>{{end}}
-    <div id="wa-err" class="block" hidden></div>
+    <div class="notice" data-ianua-msg{{if not .Msg}} hidden{{end}}>{{.Msg}}</div>
+    <div id="wa-err" class="block" data-ianua-error{{if not .ErrMsg}} hidden{{end}}>{{.ErrMsg}}</div>
 
     {{$mode := .MFAMode}}
     {{if not $mode}}{{$mode = "totp"}}{{end}}
 
     {{if .MFAHasWebAuthn}}
     <div id="mfa-webauthn-box"{{if ne $mode "webauthn"}} hidden{{end}}>
-      <p class="sub" style="margin-bottom:16px">请插入或轻触已绑定的硬件安全密钥完成两步验证。</p>
-      <button type="button" class="btn" id="btn-mfa-webauthn" data-prefix="{{.Prefix}}" data-csrf="{{.CSRF}}">使用安全密钥验证</button>
+      <p class="sub mb-md">请插入或轻触已绑定的硬件安全密钥完成两步验证。</p>
+      <ianua-mfa-webauthn-button button-id="btn-mfa-webauthn" data-prefix="{{.Prefix}}" data-csrf="{{.CSRF}}"></ianua-mfa-webauthn-button>
     </div>
     {{end}}
 
     {{if or .MFAHasTOTP .MFAHasRecovery}}
-    <form id="mfa-form" action="{{.Prefix}}/mfa" method="post" novalidate{{if eq $mode "webauthn"}} hidden{{end}}>
+    <form id="mfa-form" action="{{.Prefix}}/mfa" method="post" data-ianua-form="mfa" novalidate{{if eq $mode "webauthn"}} hidden{{end}}>
       {{template "csrf" .}}
       <input type="hidden" name="mode" id="mfa_mode" value="{{$mode}}">
 
@@ -50,38 +48,4 @@
       {{if .MFAHasRecovery}}<a href="{{.Prefix}}/mfa?mode=recovery" data-mfa-mode="recovery"{{if eq $mode "recovery"}} hidden{{end}}>改用备用恢复码</a>{{end}}
       <a href="{{.Prefix}}/login">返回登录</a>
     </nav>
-
-    <script>
-    (function () {
-      var modeEl = document.getElementById('mfa_mode');
-      var formEl = document.getElementById('mfa-form');
-      var totpBox = document.getElementById('mfa-totp-box');
-      var waBox = document.getElementById('mfa-webauthn-box');
-      var rcBox = document.getElementById('mfa-recovery-box');
-      var totpIn = document.getElementById('f_totp');
-      var rcIn = document.getElementById('f_recovery');
-      var switches = [].slice.call(document.querySelectorAll('[data-mfa-mode]'));
-      if (!switches.length) return;
-
-      function setMode(target) {
-        if (modeEl) modeEl.value = target;
-        if (formEl) formEl.hidden = (target === 'webauthn');
-        if (totpBox) totpBox.hidden = (target !== 'totp');
-        if (waBox) waBox.hidden = (target !== 'webauthn');
-        if (rcBox) rcBox.hidden = (target !== 'recovery');
-        switches.forEach(function (a) {
-          a.hidden = (a.getAttribute('data-mfa-mode') === target);
-        });
-        if (target === 'totp' && totpIn) totpIn.focus();
-        if (target === 'recovery' && rcIn) rcIn.focus();
-      }
-
-      switches.forEach(function (a) {
-        a.addEventListener('click', function (e) {
-          e.preventDefault();
-          setMode(a.getAttribute('data-mfa-mode'));
-        });
-      });
-    })();
-    </script>
 {{template "foot" .}}

@@ -1,0 +1,8 @@
+{
+  "api_version": 2,
+  "mode": "template",
+  "label": "像素方块",
+  "desc": "Minecraft 经典主菜单风格：泥土纹理、草方块地平线、像素字体与闪烁标语。",
+  "swatch": ["#7cbd6b", "#79553a", "#ffff55", "#4c7f30"],
+  "flows": ["login", "registration", "mfa", "recovery", "verification", "consent", "logout", "error"]
+}

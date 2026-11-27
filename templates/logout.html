@@ -2,6 +2,8 @@
     <h1 class="title">{{.Title}}</h1>
     <p class="sub">{{if .ClientName}}确认退出 {{.ClientName}} 与身份中心{{else}}确认退出身份中心{{end}}</p>
 
+    <div class="block" data-ianua-error hidden></div>
+
     {{if .Session}}{{if .Session.Identity}}
     <div class="ident">
       {{template "avatar" .Session.Identity.Traits}}
@@ -14,11 +16,11 @@
 
     <p class="hint">退出后，本浏览器在身份中心的登录状态将同时结束，其他应用需重新授权。</p>
 
-    <form method="post" action="{{.Prefix}}/logout">
+    <form method="post" action="{{.Prefix}}/logout" data-ianua-form="logout">
       {{template "csrf" .}}
       {{if .OIDCLogoutToken}}<input type="hidden" name="oidc_logout" value="{{.OIDCLogoutToken}}">{{end}}
       <div class="row">
-        <button class="btn ghost" type="button" onclick="history.back()">取消</button>
+        <button class="btn ghost" type="button" data-action="back">取消</button>
         <button class="btn" type="submit">退出登录</button>
       </div>
     </form>

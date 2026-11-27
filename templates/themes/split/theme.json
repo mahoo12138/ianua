@@ -1,0 +1,8 @@
+{
+  "api_version": 2,
+  "mode": "template",
+  "label": "分屏企业风",
+  "desc": "左侧品牌展示区、右侧表单区，窄屏下折叠为顶部栏。",
+  "swatch": ["#173d75", "#2f62ab", "#f6f8fb", "#101722"],
+  "flows": ["login", "registration", "mfa", "recovery", "verification", "consent", "logout", "error"]
+}

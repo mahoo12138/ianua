@@ -1,0 +1,8 @@
+{
+  "api_version": 2,
+  "mode": "template",
+  "label": "极简纸感",
+  "desc": "无卡片容器，采用细分割线与下划线输入框，呈纸面风格排版。",
+  "swatch": ["#1c1b15", "#faf9f7", "#c9c6ba", "#8f8b7c"],
+  "flows": ["login", "registration", "mfa", "recovery", "verification", "consent", "logout", "error"]
+}

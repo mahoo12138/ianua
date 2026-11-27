@@ -1,0 +1,8 @@
+{
+  "api_version": 2,
+  "mode": "template",
+  "label": "暗色极光",
+  "desc": "深空渐变光晕与玻璃拟态卡片，固定为暗色主题。",
+  "swatch": ["#5b7cfa", "#38bdf8", "#12182f", "#070b18"],
+  "flows": ["login", "registration", "mfa", "recovery", "verification", "consent", "logout", "error"]
+}

@@ -2,6 +2,8 @@
     <h1 class="title">{{.Title}}</h1>
     <p class="sub">{{.Subtitle}}</p>
 
+    <div class="block" data-ianua-error hidden></div>
+
     {{if .Identity}}
     <div class="ident">
       {{template "avatar" .Identity}}
@@ -25,7 +27,7 @@
       {{end}}
     </ul>
 
-    <form method="post" action="{{.Prefix}}/consent">
+    <form method="post" action="{{.Prefix}}/consent" data-ianua-form="consent">
       {{template "csrf" .}}
       <input type="hidden" name="auth_req" value="{{.AuthReqID}}">
       <div class="row">
