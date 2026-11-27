@@ -15,6 +15,9 @@ case "$(uname -m)" in
   *) ARCH=amd64 ;;
 esac
 
+echo "==> 构建前端 SPA (web/dist)"
+(cd web && pnpm build)
+
 echo "==> 交叉编译 linux/$ARCH (CGO_ENABLED=0)"
 CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH \
   go build -trimpath -ldflags="-s -w" -o ianua .

@@ -31,5 +31,10 @@ data/
 # 开发模式本地数据(scripts/dev.sh)
 data-dev/
 
+# 前端 SPA 依赖与构建产物
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+
 # ZCode 会话产物
 .zcode/

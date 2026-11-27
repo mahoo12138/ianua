@@ -55,6 +55,7 @@ echo "    OIDC 发现   $OIDC_ISSUER/.well-known/openid-configuration"
 echo "    数据库      $DB_PATH"
 echo "    自定义模板  $CUSTOM_TEMPLATES_DIR"
 echo "    改 templates/ → 刷新即见；改 *.go → 自动重建重启"
+echo "    前端 SPA    另开终端运行 (cd web && pnpm dev) 启用 HMR (http://localhost:5173)，或运行 pnpm build 更新内置资源"
 
 last=$(sum)
 while :; do

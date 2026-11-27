@@ -3,6 +3,18 @@
 # 单二进制、纯 Go 静态编译镜像（CGO_ENABLED=0 + FROM scratch）。
 # 若希望在本机 2 秒交叉编译打包，使用 ./build.sh（走 Dockerfile.prebuilt）。
 
+# ---------- 前端 SPA 构建 ----------
+FROM node:22-alpine AS web-build
+
+WORKDIR /web
+RUN corepack enable
+
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY web ./
+RUN pnpm build
+
 # ---------- 构建 ----------
 FROM golang:1.26-alpine AS build
 
@@ -18,6 +30,7 @@ COPY *.go ./
 COPY internal ./internal
 COPY templates ./templates
 COPY static ./static
+COPY --from=web-build /web/dist ./web/dist
 
 ARG TARGETARCH
 RUN GOOS=linux GOARCH="${TARGETARCH:-amd64}" \

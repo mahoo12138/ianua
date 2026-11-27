@@ -19,5 +19,9 @@ README.md
 LICENSE
 scripts/
 
+# 前端构建临时目录（Dockerfile 内重新构建）
+web/node_modules/
+web/dist/
+
 # 系统垃圾
 .DS_Store
