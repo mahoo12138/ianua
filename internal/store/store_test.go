@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -346,5 +348,359 @@ func TestWebAuthnCredentialCRUDAndChallengeSingleUse(t *testing.T) {
 	}
 	if _, err := s.ConsumeWebAuthnChallenge(ctx, "wa-ch-1", "login_passkey"); err != ErrNotFound {
 		t.Fatalf("expected ErrNotFound on replay, got %v", err)
+	}
+}
+
+func TestCleanupExpiredPrunesOldMailLogs(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	now := time.Now().UTC()
+	if err := s.InsertMailLog(ctx, &MailLog{
+		ID:           "mail-old",
+		Recipient:    "old@example.com",
+		TemplateType: "recovery_code",
+		Subject:      "Old",
+		Status:       "sent",
+		CreatedAt:    now.Add(-(MailLogRetention + 24*time.Hour)),
+	}); err != nil {
+		t.Fatalf("InsertMailLog old: %v", err)
+	}
+	if err := s.InsertMailLog(ctx, &MailLog{
+		ID:           "mail-recent",
+		Recipient:    "new@example.com",
+		TemplateType: "recovery_code",
+		Subject:      "Recent",
+		Status:       "sent",
+		CreatedAt:    now.Add(-time.Hour),
+	}); err != nil {
+		t.Fatalf("InsertMailLog recent: %v", err)
+	}
+
+	if err := s.CleanupExpired(ctx); err != nil {
+		t.Fatalf("CleanupExpired: %v", err)
+	}
+
+	logs, err := s.ListMailLogs(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListMailLogs: %v", err)
+	}
+	if len(logs) != 1 || logs[0].ID != "mail-recent" {
+		t.Fatalf("expected only mail-recent to remain, got %+v", logs)
+	}
+}
+
+func TestPagedQueriesAndCounts(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	// Users pagination & search
+	base := time.Now().UTC().Add(-time.Hour)
+	for i := 1; i <= 5; i++ {
+		name := "User"
+		if i%2 == 0 {
+			name = "TeamMember"
+		}
+		err := s.CreateUser(ctx, &User{
+			ID:        uuidForTest("u", i),
+			Email:     uuidForTest("user", i) + "@example.com",
+			Name:      name,
+			State:     "active",
+			CreatedAt: base.Add(time.Duration(i) * time.Minute),
+			UpdatedAt: base.Add(time.Duration(i) * time.Minute),
+		})
+		if err != nil {
+			t.Fatalf("CreateUser %d: %v", i, err)
+		}
+	}
+	uPage1, uTotal, err := s.ListUsersPaged(ctx, "", 1, 2)
+	if err != nil || uTotal != 5 || len(uPage1) != 2 || uPage1[0].ID != "u-5" {
+		t.Fatalf("ListUsersPaged page1 = (%d, total=%d, err=%v)", len(uPage1), uTotal, err)
+	}
+	uPage3, uTotal3, err := s.ListUsersPaged(ctx, "", 3, 2)
+	if err != nil || uTotal3 != 5 || len(uPage3) != 1 || uPage3[0].ID != "u-1" {
+		t.Fatalf("ListUsersPaged page3 = (%d, total=%d, err=%v)", len(uPage3), uTotal3, err)
+	}
+	uSearch, uSearchTotal, err := s.ListUsersPaged(ctx, "TeamMember", 1, 10)
+	if err != nil || uSearchTotal != 2 || len(uSearch) != 2 {
+		t.Fatalf("ListUsersPaged search = (%d, total=%d, err=%v)", len(uSearch), uSearchTotal, err)
+	}
+
+	// Clients pagination & count
+	for i := 1; i <= 3; i++ {
+		err := s.CreateClient(ctx, &OIDCClient{
+			ClientID:     uuidForTest("cid", i),
+			ClientName:   uuidForTest("App", i),
+			RedirectURIs: []string{"https://app.example.com/cb"},
+			GrantTypes:   []string{"authorization_code"},
+			CreatedAt:    base.Add(time.Duration(i) * time.Minute),
+			UpdatedAt:    base.Add(time.Duration(i) * time.Minute),
+		})
+		if err != nil {
+			t.Fatalf("CreateClient %d: %v", i, err)
+		}
+	}
+	cTotal, err := s.CountClients(ctx)
+	if err != nil || cTotal != 3 {
+		t.Fatalf("CountClients = (%d, %v)", cTotal, err)
+	}
+	cPage2, cPagedTotal, err := s.ListClientsPaged(ctx, "", 2, 2)
+	if err != nil || cPagedTotal != 3 || len(cPage2) != 1 || cPage2[0].ClientID != "cid-1" {
+		t.Fatalf("ListClientsPaged = (%d, total=%d, err=%v)", len(cPage2), cPagedTotal, err)
+	}
+	cSearch, cSearchTotal, err := s.ListClientsPaged(ctx, "App-2", 1, 10)
+	if err != nil || cSearchTotal != 1 || len(cSearch) != 1 || cSearch[0].ClientID != "cid-2" {
+		t.Fatalf("ListClientsPaged search = (%d, total=%d, err=%v)", len(cSearch), cSearchTotal, err)
+	}
+
+	// Mail logs pagination, filter & counts
+	for i := 1; i <= 4; i++ {
+		st := "sent"
+		if i == 2 || i == 4 {
+			st = "failed"
+		}
+		err := s.InsertMailLog(ctx, &MailLog{
+			ID:           uuidForTest("mail", i),
+			Recipient:    uuidForTest("rcpt", i) + "@example.com",
+			TemplateType: "recovery_code",
+			Subject:      uuidForTest("Subj", i),
+			Status:       st,
+			CreatedAt:    base.Add(time.Duration(i) * time.Minute),
+		})
+		if err != nil {
+			t.Fatalf("InsertMailLog %d: %v", i, err)
+		}
+	}
+	mTotal, mFailed, err := s.CountMailLogs(ctx)
+	if err != nil || mTotal != 4 || mFailed != 2 {
+		t.Fatalf("CountMailLogs = (%d, %d, %v)", mTotal, mFailed, err)
+	}
+	mFiltered, mFiltTotal, err := s.ListMailLogsPaged(ctx, "rcpt-4", "failed", 1, 10)
+	if err != nil || mFiltTotal != 1 || len(mFiltered) != 1 || mFiltered[0].ID != "mail-4" {
+		t.Fatalf("ListMailLogsPaged filter = (%d, total=%d, err=%v)", len(mFiltered), mFiltTotal, err)
+	}
+}
+
+func uuidForTest(prefix string, n int) string {
+	return prefix + "-" + string(rune('0'+n))
+}
+
+func TestGroupsPortalSessionsConsentsAndInvitations(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	// Users & Groups CRUD + case-insensitive uniqueness
+	u := &User{ID: "u-g-1", Email: "alice@example.com", Name: "Alice", State: "active", Role: "admin"}
+	if err := s.CreateUser(ctx, u); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	uLoaded, err := s.GetUserByID(ctx, u.ID)
+	if err != nil || uLoaded.Role != "admin" {
+		t.Fatalf("GetUserByID role = (%+v, %v)", uLoaded, err)
+	}
+	if err := s.CreateGroup(ctx, &Group{ID: "g-1", Name: "Engineers", Description: "Eng"}); err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	if err := s.CreateGroup(ctx, &Group{ID: "g-dup", Name: "engineers"}); err != ErrGroupExists {
+		t.Fatalf("expected ErrGroupExists on case-insensitive duplicate, got %v", err)
+	}
+	if err := s.SetUserGroups(ctx, u.ID, []string{"g-1", "missing-group"}); err != nil {
+		t.Fatalf("SetUserGroups: %v", err)
+	}
+	names, err := s.ListUserGroupNames(ctx, u.ID)
+	if err != nil || len(names) != 1 || names[0] != "Engineers" {
+		t.Fatalf("ListUserGroupNames = (%v, %v)", names, err)
+	}
+
+	// Portal & ACL clients
+	if err := s.CreateClient(ctx, &OIDCClient{
+		ClientID: "c-open", ClientName: "Wiki", RedirectURIs: []string{"https://wiki.example.com/cb"},
+		ClientURI: "https://wiki.example.com", ShowInPortal: true, AccessPolicy: "all",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateClient(ctx, &OIDCClient{
+		ClientID: "c-restricted", ClientName: "Ops", RedirectURIs: []string{"https://ops.example.com/cb"},
+		ClientURI: "https://ops.example.com", ShowInPortal: true, AccessPolicy: "groups",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetClientAllowedGroups(ctx, "c-restricted", []string{"g-1"}); err != nil {
+		t.Fatal(err)
+	}
+	allowed, err := s.UserAllowedForClient(ctx, u.ID, "c-restricted")
+	if err != nil || !allowed {
+		t.Fatalf("UserAllowedForClient = (%v, %v), want true", allowed, err)
+	}
+	portalApps, err := s.ListPortalClientsForUser(ctx, u.ID)
+	if err != nil || len(portalApps) != 2 {
+		t.Fatalf("ListPortalClientsForUser = (%d, %v), want 2", len(portalApps), err)
+	}
+	// Remove user from g-1 -> denied and excluded from portal list
+	if err := s.SetUserGroups(ctx, u.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, _ := s.UserAllowedForClient(ctx, u.ID, "c-restricted"); allowed {
+		t.Fatal("expected user without group to be denied")
+	}
+	portalApps2, _ := s.ListPortalClientsForUser(ctx, u.ID)
+	if len(portalApps2) != 1 || portalApps2[0].ClientID != "c-open" {
+		t.Fatalf("ListPortalClientsForUser after removal = %+v", portalApps2)
+	}
+
+	// Sliding sessions & RevokeUserSession
+	now := time.Now().UTC()
+	sess := &Session{
+		ID: "s-slide", UserID: u.ID, TokenHash: "th-slide",
+		ExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(10 * time.Hour), LastSeenAt: now,
+	}
+	if err := s.CreateSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchSession(ctx, sess.ID, now.Add(30*time.Minute), now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	sGot, err := s.GetSessionByTokenHash(ctx, "th-slide")
+	if err != nil || sGot.AbsoluteExpiresAt.IsZero() || sGot.ExpiresAt.Before(now.Add(90*time.Minute)) {
+		t.Fatalf("TouchSession did not update: %+v, err=%v", sGot, err)
+	}
+	if err := s.RevokeUserSession(ctx, "other-user", sess.ID); err != ErrNotFound {
+		t.Fatalf("RevokeUserSession wrong user = %v, want ErrNotFound", err)
+	}
+	if err := s.RevokeUserSession(ctx, u.ID, sess.ID); err != nil {
+		t.Fatalf("RevokeUserSession: %v", err)
+	}
+
+	// Consents list & delete
+	if err := s.UpsertConsent(ctx, u.ID, "c-open", []string{"openid", "groups"}, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	consents, err := s.ListUserConsents(ctx, u.ID)
+	if err != nil || len(consents) != 1 || consents[0].ClientName != "Wiki" {
+		t.Fatalf("ListUserConsents = (%+v, %v)", consents, err)
+	}
+	if err := s.DeleteConsent(ctx, u.ID, "c-open"); err != nil {
+		t.Fatalf("DeleteConsent: %v", err)
+	}
+
+	// Atomic Invitation consumption + rollback on duplicate email
+	if err := s.CreateInvitation(ctx, &Invitation{
+		ID: "inv-1", TokenHash: "invhash-1", MaxUses: 1, GroupIDs: []string{"g-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate email must fail AND keep used_count at 0
+	err = s.CreateUserWithInvitation(ctx, &User{ID: "u-dup", Email: "alice@example.com"}, "inv-1", []string{"g-1"}, now)
+	if err != ErrEmailExists {
+		t.Fatalf("expected ErrEmailExists rollback, got %v", err)
+	}
+	invAfterDup, _ := s.GetInvitationByID(ctx, "inv-1")
+	if invAfterDup.UsedCount != 0 {
+		t.Fatalf("invitation used_count should roll back on user insert failure, got %d", invAfterDup.UsedCount)
+	}
+	// Valid invited user succeeds & joins g-1
+	if err := s.CreateUserWithInvitation(ctx, &User{ID: "u-bob", Email: "bob@example.com"}, "inv-1", []string{"g-1"}, now); err != nil {
+		t.Fatalf("CreateUserWithInvitation bob: %v", err)
+	}
+	bobGroups, _ := s.ListUserGroupNames(ctx, "u-bob")
+	if len(bobGroups) != 1 || bobGroups[0] != "Engineers" {
+		t.Fatalf("expected Bob in Engineers group, got %v", bobGroups)
+	}
+	// Second use fails with ErrInvitationExhausted
+	err = s.CreateUserWithInvitation(ctx, &User{ID: "u-charlie", Email: "charlie@example.com"}, "inv-1", nil, now)
+	if err != ErrInvitationExhausted {
+		t.Fatalf("expected ErrInvitationExhausted, got %v", err)
+	}
+}
+
+func TestMilestone4AuditRotateBackupAndSettings(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	// 1. Audit logs insert, paged query, user activity & 90-day retention cleanup
+	if err := s.InsertAuditLog(ctx, &AuditLog{
+		ID: "aud-1", ActorID: "u1", ActorEmail: "u1@example.com",
+		TargetType: "user", TargetID: "u1", Action: "auth.login.password",
+		Status: "success", IP: "1.2.3.4", UserAgent: "ua", DetailJSON: `{}`,
+	}); err != nil {
+		t.Fatalf("InsertAuditLog aud-1: %v", err)
+	}
+	if err := s.InsertAuditLog(ctx, &AuditLog{
+		ID: "aud-2", ActorID: "u2", ActorEmail: "u2@example.com",
+		TargetType: "config", TargetID: "smtp", Action: "admin.config.smtp.update",
+		Status: "failure", IP: "5.6.7.8", UserAgent: "ua", DetailJSON: `{"err":"bad"}`,
+	}); err != nil {
+		t.Fatalf("InsertAuditLog aud-2: %v", err)
+	}
+	oldTS := time.Now().UTC().Add(-95 * 24 * time.Hour).Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO audit_logs (id, actor_id, actor_email, target_id, target_type, action, status, ip, user_agent, detail_json, created_at)
+		VALUES ('aud-old', 'u1', 'u1@example.com', 'u1', 'user', 'auth.logout', 'success', '', '', '{}', ?)
+	`, oldTS); err != nil {
+		t.Fatal(err)
+	}
+
+	items, total, err := s.ListAuditLogsPaged(ctx, "smtp", "admin.config", "failure", 1, 10)
+	if err != nil || total != 1 || len(items) != 1 || items[0].ID != "aud-2" {
+		t.Fatalf("ListAuditLogsPaged = (%+v, %d, %v)", items, total, err)
+	}
+	u1Act, err := s.ListUserSecurityActivity(ctx, "u1", 10)
+	if err != nil || len(u1Act) != 2 {
+		t.Fatalf("ListUserSecurityActivity before cleanup = (%d, %v)", len(u1Act), err)
+	}
+	if err := s.CleanupExpired(ctx); err != nil {
+		t.Fatalf("CleanupExpired: %v", err)
+	}
+	u1ActAfter, _ := s.ListUserSecurityActivity(ctx, "u1", 10)
+	if len(u1ActAfter) != 1 || u1ActAfter[0].ID != "aud-1" {
+		t.Fatalf("expected expired audit log (>90d) pruned, got %+v", u1ActAfter)
+	}
+
+	// 2. DeleteSettings
+	_ = s.SetSetting(ctx, "cfg_a", "1")
+	_ = s.SetSetting(ctx, "cfg_b", "2")
+	if err := s.DeleteSettings(ctx, "cfg_a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.GetSetting(ctx, "cfg_a"); ok {
+		t.Fatal("cfg_a should be deleted")
+	}
+	if v, ok, _ := s.GetSetting(ctx, "cfg_b"); !ok || v != "2" {
+		t.Fatalf("cfg_b should stay intact, got (%q, %v)", v, ok)
+	}
+
+	// 3. Key rotation & active key deletion guard
+	if err := s.CreateOIDCKey(ctx, &OIDCKey{ID: "k1", Algorithm: "RS256", PublicJWKJSON: "{}", PrivatePEMEnc: []byte("1"), Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RotateOIDCKey(ctx, &OIDCKey{ID: "k2", Algorithm: "RS256", PublicJWKJSON: "{}", PrivatePEMEnc: []byte("2"), Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := s.ListOIDCKeys(ctx)
+	if len(keys) != 2 {
+		t.Fatalf("expected 2 OIDC keys, got %d", len(keys))
+	}
+	if err := s.DeleteVerifyOnlyOIDCKey(ctx, "k2"); !errors.Is(err, ErrActiveKeyProtected) {
+		t.Fatalf("expected ErrActiveKeyProtected for active key k2, got %v", err)
+	}
+	if err := s.DeleteVerifyOnlyOIDCKey(ctx, "k1"); err != nil {
+		t.Fatalf("DeleteVerifyOnlyOIDCKey k1: %v", err)
+	}
+
+	// 4. Online backup via VACUUM INTO
+	backupPath := filepath.Join(t.TempDir(), "sub", "backup.db")
+	if err := s.BackupTo(ctx, backupPath); err != nil {
+		t.Fatalf("BackupTo: %v", err)
+	}
+	if info, err := os.Stat(backupPath); err != nil || info.Size() == 0 {
+		t.Fatalf("backup file invalid: info=%v err=%v", info, err)
+	}
+	bStore, err := Open(backupPath)
+	if err != nil {
+		t.Fatalf("Open backup db: %v", err)
+	}
+	defer bStore.Close()
+	if v, ok, _ := bStore.GetSetting(ctx, "cfg_b"); !ok || v != "2" {
+		t.Fatalf("backup DB missing expected setting, got (%q, %v)", v, ok)
 	}
 }

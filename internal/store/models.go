@@ -9,6 +9,7 @@ type User struct {
 	Picture         string
 	PasswordHash    string
 	State           string // "active" | "inactive"
+	Role            string // "user" | "admin"
 	EmailVerifiedAt *time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -23,6 +24,8 @@ type Session struct {
 	AuthenticatedAt   time.Time
 	ReauthenticatedAt time.Time
 	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	LastSeenAt        time.Time
 	IP                string
 	UserAgent         string
 	CreatedAt         time.Time
@@ -54,8 +57,59 @@ type OIDCClient struct {
 	Theme                   string
 	ClientURI               string
 	LogoURI                 string
+	AccessPolicy            string // "all" | "groups"
+	ShowInPortal            bool
+	Description             string
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
+}
+
+type Group struct {
+	ID          string
+	Name        string
+	Description string
+	MemberCount int
+	ClientCount int
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type UserConsent struct {
+	UserID     string
+	ClientID   string
+	ClientName string
+	ClientURI  string
+	LogoURI    string
+	Scopes     []string
+	GrantedAt  time.Time
+	ExpiresAt  time.Time
+}
+
+type Invitation struct {
+	ID        string
+	TokenHash string
+	Note      string
+	Email     string
+	MaxUses   int
+	UsedCount int
+	GroupIDs  []string
+	ExpiresAt *time.Time
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+type AuditLog struct {
+	ID         string
+	ActorID    string
+	ActorEmail string
+	TargetID   string
+	TargetType string
+	Action     string
+	Status     string // "success" | "failure"
+	IP         string
+	UserAgent  string
+	DetailJSON string
+	CreatedAt  time.Time
 }
 
 type OIDCKey struct {

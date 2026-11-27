@@ -22,7 +22,11 @@ var migrationsFS embed.FS
 
 var ErrNotFound = errors.New("not found")
 
-const timeLayout = "2006-01-02T15:04:05.000000Z"
+const (
+	timeLayout        = "2006-01-02T15:04:05.000000Z"
+	MailLogRetention  = 30 * 24 * time.Hour
+	AuditLogRetention = 90 * 24 * time.Hour
+)
 
 // Store wraps the single SQLite database connection pool.
 type Store struct {
@@ -131,11 +135,12 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-// CleanupExpired purges expired sessions, one-time codes, challenges, auth requests, and tokens.
+// CleanupExpired purges expired sessions, one-time codes, challenges, auth requests, tokens,
+// and mail logs older than MailLogRetention.
 func (s *Store) CleanupExpired(ctx context.Context) error {
 	now := formatTime(time.Now())
 	queries := []string{
-		`DELETE FROM sessions WHERE expires_at < ?`,
+		`DELETE FROM sessions WHERE expires_at < ? OR (absolute_expires_at != '' AND absolute_expires_at <= ?)`,
 		`DELETE FROM one_time_codes WHERE expires_at < ?`,
 		`DELETE FROM mfa_challenges WHERE expires_at < ?`,
 		`DELETE FROM webauthn_challenges WHERE expires_at < ?`,
@@ -143,12 +148,39 @@ func (s *Store) CleanupExpired(ctx context.Context) error {
 		`DELETE FROM oidc_consents WHERE expires_at < ?`,
 		`DELETE FROM oidc_tokens WHERE expires_at < ?`,
 	}
-	for _, q := range queries {
-		if _, err := s.db.ExecContext(ctx, q, now); err != nil {
+	for i, q := range queries {
+		var err error
+		if i == 0 {
+			_, err = s.db.ExecContext(ctx, q, now, now)
+		} else {
+			_, err = s.db.ExecContext(ctx, q, now)
+		}
+		if err != nil {
 			return err
 		}
 	}
+	mailCutoff := formatTime(time.Now().Add(-MailLogRetention))
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM mail_logs WHERE created_at < ?`, mailCutoff); err != nil {
+		return err
+	}
+	auditCutoff := formatTime(time.Now().Add(-AuditLogRetention))
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM audit_logs WHERE created_at < ?`, auditCutoff); err != nil {
+		return err
+	}
 	return nil
+}
+
+// BackupTo writes a consistent snapshot of the SQLite database to dstPath using VACUUM INTO.
+func (s *Store) BackupTo(ctx context.Context, dstPath string) error {
+	dir := filepath.Dir(dstPath)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create backup dir: %w", err)
+		}
+	}
+	_ = os.Remove(dstPath)
+	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dstPath)
+	return err
 }
 
 // StartCleanupLoop periodically cleans expired rows until ctx is canceled.

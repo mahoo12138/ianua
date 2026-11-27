@@ -19,6 +19,9 @@ func (s *Store) CreateClient(ctx context.Context, c *OIDCClient) error {
 	if c.UpdatedAt.IsZero() {
 		c.UpdatedAt = now
 	}
+	if c.AccessPolicy == "" {
+		c.AccessPolicy = "all"
+	}
 	ru, _ := json.Marshal(nonNilSlice(c.RedirectURIs))
 	pl, _ := json.Marshal(nonNilSlice(c.PostLogoutRedirectURIs))
 	gt, _ := json.Marshal(nonNilSlice(c.GrantTypes))
@@ -27,26 +30,30 @@ func (s *Store) CreateClient(ctx context.Context, c *OIDCClient) error {
 		INSERT INTO oidc_clients (
 			client_id, client_name, client_secret_hash, redirect_uris_json, post_logout_uris_json,
 			grant_types_json, response_types_json, scope, token_endpoint_auth_method,
-			skip_consent, theme, client_uri, logo_uri, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			skip_consent, theme, client_uri, logo_uri, access_policy, show_in_portal, description,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ClientID, c.ClientName, c.ClientSecretHash, string(ru), string(pl),
 		string(gt), string(rt), c.Scope, c.TokenEndpointAuthMethod,
 		boolToInt(c.SkipConsent), c.Theme, c.ClientURI, c.LogoURI,
+		c.AccessPolicy, boolToInt(c.ShowInPortal), c.Description,
 		formatTime(c.CreatedAt), formatTime(c.UpdatedAt))
 	return err
 }
 
 func scanClient(row interface{ Scan(...any) error }) (*OIDCClient, error) {
 	var (
-		c                           OIDCClient
-		ru, pl, gt, rt              string
-		skipConsent                 int
-		createdStr, updatedStr      string
+		c                      OIDCClient
+		ru, pl, gt, rt         string
+		skipConsent            int
+		showInPortal           int
+		createdStr, updatedStr string
 	)
 	err := row.Scan(
 		&c.ClientID, &c.ClientName, &c.ClientSecretHash, &ru, &pl,
 		&gt, &rt, &c.Scope, &c.TokenEndpointAuthMethod,
 		&skipConsent, &c.Theme, &c.ClientURI, &c.LogoURI,
+		&c.AccessPolicy, &showInPortal, &c.Description,
 		&createdStr, &updatedStr,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -60,12 +67,16 @@ func scanClient(row interface{ Scan(...any) error }) (*OIDCClient, error) {
 	_ = json.Unmarshal([]byte(gt), &c.GrantTypes)
 	_ = json.Unmarshal([]byte(rt), &c.ResponseTypes)
 	c.SkipConsent = skipConsent != 0
+	if c.AccessPolicy == "" {
+		c.AccessPolicy = "all"
+	}
+	c.ShowInPortal = showInPortal != 0
 	c.CreatedAt = parseTime(createdStr)
 	c.UpdatedAt = parseTime(updatedStr)
 	return &c, nil
 }
 
-const clientSelectCols = `client_id, client_name, client_secret_hash, redirect_uris_json, post_logout_uris_json, grant_types_json, response_types_json, scope, token_endpoint_auth_method, skip_consent, theme, client_uri, logo_uri, created_at, updated_at`
+const clientSelectCols = `client_id, client_name, client_secret_hash, redirect_uris_json, post_logout_uris_json, grant_types_json, response_types_json, scope, token_endpoint_auth_method, skip_consent, theme, client_uri, logo_uri, access_policy, show_in_portal, description, created_at, updated_at`
 
 func (s *Store) GetClient(ctx context.Context, clientID string) (*OIDCClient, error) {
 	return scanClient(s.db.QueryRowContext(ctx,
@@ -102,7 +113,67 @@ func (s *Store) ListClients(ctx context.Context, query string) ([]*OIDCClient, e
 	return out, rows.Err()
 }
 
+func (s *Store) CountClients(ctx context.Context) (int, error) {
+	var total int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM oidc_clients`).Scan(&total)
+	return total, err
+}
+
+func (s *Store) ListClientsPaged(ctx context.Context, query string, page, pageSize int) ([]*OIDCClient, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	offset := (page - 1) * pageSize
+
+	q := strings.TrimSpace(query)
+	var (
+		total int
+		err   error
+		rows  *sql.Rows
+	)
+	if q != "" {
+		like := "%" + q + "%"
+		if err = s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM oidc_clients WHERE client_name LIKE ? OR client_id LIKE ?`,
+			like, like).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		rows, err = s.db.QueryContext(ctx,
+			`SELECT `+clientSelectCols+` FROM oidc_clients WHERE client_name LIKE ? OR client_id LIKE ? ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+			like, like, pageSize, offset)
+	} else {
+		if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM oidc_clients`).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		rows, err = s.db.QueryContext(ctx,
+			`SELECT `+clientSelectCols+` FROM oidc_clients ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+			pageSize, offset)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []*OIDCClient
+	for rows.Next() {
+		c, err := scanClient(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, c)
+	}
+	return out, total, rows.Err()
+}
+
 func (s *Store) UpdateClient(ctx context.Context, c *OIDCClient) error {
+	if c.AccessPolicy == "" {
+		c.AccessPolicy = "all"
+	}
 	ru, _ := json.Marshal(nonNilSlice(c.RedirectURIs))
 	pl, _ := json.Marshal(nonNilSlice(c.PostLogoutRedirectURIs))
 	gt, _ := json.Marshal(nonNilSlice(c.GrantTypes))
@@ -115,11 +186,13 @@ func (s *Store) UpdateClient(ctx context.Context, c *OIDCClient) error {
 			UPDATE oidc_clients SET
 				client_name=?, client_secret_hash=?, redirect_uris_json=?, post_logout_uris_json=?,
 				grant_types_json=?, response_types_json=?, scope=?, token_endpoint_auth_method=?,
-				skip_consent=?, theme=?, client_uri=?, logo_uri=?, updated_at=?
+				skip_consent=?, theme=?, client_uri=?, logo_uri=?,
+				access_policy=?, show_in_portal=?, description=?, updated_at=?
 			WHERE client_id=?`,
 			c.ClientName, c.ClientSecretHash, string(ru), string(pl),
 			string(gt), string(rt), c.Scope, c.TokenEndpointAuthMethod,
-			boolToInt(c.SkipConsent), c.Theme, c.ClientURI, c.LogoURI, now, c.ClientID)
+			boolToInt(c.SkipConsent), c.Theme, c.ClientURI, c.LogoURI,
+			c.AccessPolicy, boolToInt(c.ShowInPortal), c.Description, now, c.ClientID)
 	} else {
 		// Preserve existing client_secret_hash unless explicitly replaced (or cleared for public clients).
 		if c.TokenEndpointAuthMethod == "none" {
@@ -127,21 +200,25 @@ func (s *Store) UpdateClient(ctx context.Context, c *OIDCClient) error {
 				UPDATE oidc_clients SET
 					client_name=?, client_secret_hash='', redirect_uris_json=?, post_logout_uris_json=?,
 					grant_types_json=?, response_types_json=?, scope=?, token_endpoint_auth_method=?,
-					skip_consent=?, theme=?, client_uri=?, logo_uri=?, updated_at=?
+					skip_consent=?, theme=?, client_uri=?, logo_uri=?,
+					access_policy=?, show_in_portal=?, description=?, updated_at=?
 				WHERE client_id=?`,
 				c.ClientName, string(ru), string(pl),
 				string(gt), string(rt), c.Scope, c.TokenEndpointAuthMethod,
-				boolToInt(c.SkipConsent), c.Theme, c.ClientURI, c.LogoURI, now, c.ClientID)
+				boolToInt(c.SkipConsent), c.Theme, c.ClientURI, c.LogoURI,
+				c.AccessPolicy, boolToInt(c.ShowInPortal), c.Description, now, c.ClientID)
 		} else {
 			res, err = s.db.ExecContext(ctx, `
 				UPDATE oidc_clients SET
 					client_name=?, redirect_uris_json=?, post_logout_uris_json=?,
 					grant_types_json=?, response_types_json=?, scope=?, token_endpoint_auth_method=?,
-					skip_consent=?, theme=?, client_uri=?, logo_uri=?, updated_at=?
+					skip_consent=?, theme=?, client_uri=?, logo_uri=?,
+					access_policy=?, show_in_portal=?, description=?, updated_at=?
 				WHERE client_id=?`,
 				c.ClientName, string(ru), string(pl),
 				string(gt), string(rt), c.Scope, c.TokenEndpointAuthMethod,
-				boolToInt(c.SkipConsent), c.Theme, c.ClientURI, c.LogoURI, now, c.ClientID)
+				boolToInt(c.SkipConsent), c.Theme, c.ClientURI, c.LogoURI,
+				c.AccessPolicy, boolToInt(c.ShowInPortal), c.Description, now, c.ClientID)
 		}
 	}
 	if err != nil {
@@ -151,6 +228,44 @@ func (s *Store) UpdateClient(ctx context.Context, c *OIDCClient) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *Store) UpdateClientLogo(ctx context.Context, clientID, logoURI string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE oidc_clients SET logo_uri = ?, updated_at = ? WHERE client_id = ?`,
+		logoURI, formatTime(time.Now()), clientID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListPortalClientsForUser(ctx context.Context, userID string) ([]*OIDCClient, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+clientSelectCols+`
+		FROM oidc_clients
+		WHERE show_in_portal = 1 AND client_uri != ''
+			AND (access_policy != 'groups' OR EXISTS (
+				SELECT 1 FROM client_allowed_groups cag
+				JOIN user_groups ug ON ug.group_id = cag.group_id
+				WHERE cag.client_id = oidc_clients.client_id AND ug.user_id = ?
+			))
+		ORDER BY client_name COLLATE NOCASE ASC, created_at ASC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*OIDCClient
+	for rows.Next() {
+		c, err := scanClient(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) UpdateClientTheme(ctx context.Context, clientID, theme string) error {
@@ -242,6 +357,55 @@ func (s *Store) GetActiveOIDCKey(ctx context.Context) (*OIDCKey, error) {
 	}
 	k.CreatedAt = parseTime(created)
 	return &k, nil
+}
+
+var ErrActiveKeyProtected = errors.New("cannot delete active signing key")
+
+// RotateOIDCKey transitions existing active signing keys to verify_only and activates newKey atomically.
+func (s *Store) RotateOIDCKey(ctx context.Context, newKey *OIDCKey) error {
+	if newKey.CreatedAt.IsZero() {
+		newKey.CreatedAt = time.Now().UTC()
+	}
+	newKey.Status = "active"
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `UPDATE oidc_keys SET status = 'verify_only' WHERE status = 'active'`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO oidc_keys (id, algorithm, private_pem_enc, public_jwk_json, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		newKey.ID, newKey.Algorithm, newKey.PrivatePEMEnc, newKey.PublicJWKJSON, newKey.Status, formatTime(newKey.CreatedAt)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteVerifyOnlyOIDCKey removes an old verify_only signing key; refuses deleting an active key.
+func (s *Store) DeleteVerifyOnlyOIDCKey(ctx context.Context, id string) error {
+	var status string
+	err := s.db.QueryRowContext(ctx, `SELECT status FROM oidc_keys WHERE id = ?`, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if status == "active" {
+		return ErrActiveKeyProtected
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM oidc_keys WHERE id = ? AND status != 'active'`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ---------- OIDC Auth Requests ----------
@@ -432,6 +596,51 @@ func (s *Store) UpsertConsent(ctx context.Context, userID, clientID string, scop
 			created_at = excluded.created_at`,
 		userID, clientID, string(scopesJSON), formatTime(expiresAt), now)
 	return err
+}
+
+func (s *Store) ListUserConsents(ctx context.Context, userID string) ([]*UserConsent, error) {
+	now := formatTime(time.Now())
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT c.user_id, c.client_id, cl.client_name, cl.client_uri, cl.logo_uri,
+			c.scopes_json, c.created_at, c.expires_at
+		FROM oidc_consents c
+		JOIN oidc_clients cl ON cl.client_id = c.client_id
+		WHERE c.user_id = ? AND c.expires_at > ?
+		ORDER BY c.created_at DESC`, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*UserConsent
+	for rows.Next() {
+		var (
+			item              UserConsent
+			scopesJSON        string
+			grantedAt, expAt  string
+		)
+		if err := rows.Scan(&item.UserID, &item.ClientID, &item.ClientName, &item.ClientURI, &item.LogoURI, &scopesJSON, &grantedAt, &expAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(scopesJSON), &item.Scopes)
+		if item.Scopes == nil {
+			item.Scopes = []string{}
+		}
+		item.GrantedAt = parseTime(grantedAt)
+		item.ExpiresAt = parseTime(expAt)
+		out = append(out, &item)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteConsent(ctx context.Context, userID, clientID string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM oidc_consents WHERE user_id = ? AND client_id = ?`, userID, clientID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ---------- OIDC Tokens ----------

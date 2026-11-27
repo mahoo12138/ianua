@@ -14,6 +14,24 @@ const (
 	SettingDefaultTheme             = "default_theme"
 	SettingRegistrationEnabled      = "registration_enabled"
 	SettingEmailVerificationEnabled = "email_verification_enabled"
+	SettingBrandSiteName            = "brand_site_name"
+	SettingBrandLogoURL             = "brand_logo_url"
+	SettingBrandPrimaryColor        = "brand_primary_color"
+	SettingBrandFooterText          = "brand_footer_text"
+	SettingSessionIdleHours         = "session_idle_hours"
+	SettingSessionMaxHours          = "session_max_hours"
+	SettingEmailLoginEnabled        = "email_login_enabled"
+	SettingCfgSMTPURIEnc            = "cfg_smtp_uri_enc"
+	SettingCfgSMTPFrom              = "cfg_smtp_from"
+	SettingCfgS3Endpoint            = "cfg_s3_endpoint"
+	SettingCfgS3Bucket              = "cfg_s3_bucket"
+	SettingCfgS3Region              = "cfg_s3_region"
+	SettingCfgS3AccessKey           = "cfg_s3_access_key"
+	SettingCfgS3SecretKeyEnc        = "cfg_s3_secret_key_enc"
+	SettingCfgS3PublicURL           = "cfg_s3_public_url"
+	SettingCfgGatechaAPIKeyEnc      = "cfg_gatecha_api_key_enc"
+	SettingCfgGatechaPublicURL      = "cfg_gatecha_public_url"
+	SettingCfgGatechaInternalURL    = "cfg_gatecha_internal_url"
 )
 
 func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error) {
@@ -35,6 +53,15 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 		key, value, now)
 	return err
+}
+
+func (s *Store) DeleteSettings(ctx context.Context, keys ...string) error {
+	for _, k := range keys {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM site_settings WHERE key = ?`, k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) GetAllSettings(ctx context.Context) (map[string]string, error) {

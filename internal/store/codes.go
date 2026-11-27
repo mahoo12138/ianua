@@ -77,3 +77,55 @@ func (s *Store) InvalidateCodesForUser(ctx context.Context, userID, purpose stri
 		now, userID, purpose)
 	return err
 }
+
+func (s *Store) GetLatestActiveCodeForUser(ctx context.Context, userID, purpose string) (*OneTimeCode, error) {
+	now := formatTime(time.Now())
+	var (
+		c       OneTimeCode
+		usedAt  sql.NullString
+		expAt   string
+		created string
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, user_id, purpose, email, code_hash, attempts, expires_at, used_at, created_at
+		FROM one_time_codes
+		WHERE user_id = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?
+		ORDER BY created_at DESC LIMIT 1`,
+		userID, purpose, now).
+		Scan(&c.ID, &c.UserID, &c.Purpose, &c.Email, &c.CodeHash, &c.Attempts, &expAt, &usedAt, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.ExpiresAt = parseTime(expAt)
+	c.CreatedAt = parseTime(created)
+	return &c, nil
+}
+
+func (s *Store) GetActiveCodeByHash(ctx context.Context, purpose, codeHash string) (*OneTimeCode, error) {
+	now := formatTime(time.Now())
+	var (
+		c       OneTimeCode
+		usedAt  sql.NullString
+		expAt   string
+		created string
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, user_id, purpose, email, code_hash, attempts, expires_at, used_at, created_at
+		FROM one_time_codes
+		WHERE purpose = ? AND code_hash = ? AND used_at IS NULL AND expires_at > ?
+		LIMIT 1`,
+		purpose, codeHash, now).
+		Scan(&c.ID, &c.UserID, &c.Purpose, &c.Email, &c.CodeHash, &c.Attempts, &expAt, &usedAt, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.ExpiresAt = parseTime(expAt)
+	c.CreatedAt = parseTime(created)
+	return &c, nil
+}

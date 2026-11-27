@@ -21,15 +21,18 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 	if u.State == "" {
 		u.State = "active"
 	}
+	if u.Role == "" {
+		u.Role = "user"
+	}
 	var verified sql.NullString
 	if u.EmailVerifiedAt != nil {
 		verified = sql.NullString{String: formatTime(*u.EmailVerifiedAt), Valid: true}
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO users (id, email, name, picture, password_hash, state, email_verified_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO users (id, email, name, picture, password_hash, state, role, email_verified_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		u.ID, strings.ToLower(strings.TrimSpace(u.Email)), u.Name, u.Picture, u.PasswordHash,
-		u.State, verified, formatTime(u.CreatedAt), formatTime(u.UpdatedAt))
+		u.State, u.Role, verified, formatTime(u.CreatedAt), formatTime(u.UpdatedAt))
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return ErrEmailExists
@@ -46,12 +49,15 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 		created  string
 		updated  string
 	)
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Picture, &u.PasswordHash, &u.State, &verified, &created, &updated)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.Picture, &u.PasswordHash, &u.State, &u.Role, &verified, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if u.Role == "" {
+		u.Role = "user"
 	}
 	if verified.Valid && verified.String != "" {
 		t := parseTime(verified.String)
@@ -62,7 +68,7 @@ func scanUser(row interface{ Scan(...any) error }) (*User, error) {
 	return &u, nil
 }
 
-const userSelectCols = `id, email, name, picture, password_hash, state, email_verified_at, created_at, updated_at`
+const userSelectCols = `id, email, name, picture, password_hash, state, role, email_verified_at, created_at, updated_at`
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 	return scanUser(s.db.QueryRowContext(ctx,
@@ -105,6 +111,57 @@ func (s *Store) ListUsers(ctx context.Context, query string, limit int) ([]*User
 	return out, rows.Err()
 }
 
+func (s *Store) ListUsersPaged(ctx context.Context, query string, page, pageSize int) ([]*User, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	offset := (page - 1) * pageSize
+
+	q := strings.TrimSpace(query)
+	var (
+		total int
+		err   error
+		rows  *sql.Rows
+	)
+	if q != "" {
+		like := "%" + q + "%"
+		if err = s.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM users WHERE email LIKE ? OR name LIKE ?`,
+			like, like).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		rows, err = s.db.QueryContext(ctx,
+			`SELECT `+userSelectCols+` FROM users WHERE email LIKE ? OR name LIKE ? ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+			like, like, pageSize, offset)
+	} else {
+		if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		rows, err = s.db.QueryContext(ctx,
+			`SELECT `+userSelectCols+` FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+			pageSize, offset)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []*User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, u)
+	}
+	return out, total, rows.Err()
+}
+
 func (s *Store) CountUsers(ctx context.Context) (total, active int, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN state = 'active' THEN 1 ELSE 0 END), 0) FROM users`).
 		Scan(&total, &active)
@@ -112,9 +169,16 @@ func (s *Store) CountUsers(ctx context.Context) (total, active int, err error) {
 }
 
 func (s *Store) UpdateUserProfile(ctx context.Context, id, email, name, picture string) error {
+	normEmail := strings.ToLower(strings.TrimSpace(email))
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE users SET email = ?, name = ?, picture = ?, updated_at = ? WHERE id = ?`,
-		strings.ToLower(strings.TrimSpace(email)), name, picture, formatTime(time.Now()), id)
+		UPDATE users
+		SET email = ?,
+		    name = ?,
+		    picture = ?,
+		    email_verified_at = CASE WHEN lower(email) != lower(?) THEN NULL ELSE email_verified_at END,
+		    updated_at = ?
+		WHERE id = ?`,
+		normEmail, name, picture, normEmail, formatTime(time.Now()), id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return ErrEmailExists
@@ -155,6 +219,39 @@ func (s *Store) UpdateUserState(ctx context.Context, id, state string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE users SET state = ?, updated_at = ? WHERE id = ?`,
 		state, formatTime(time.Now()), id)
 	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) UpdateUserRole(ctx context.Context, id, role string) error {
+	if role != "user" && role != "admin" {
+		return errors.New("invalid role")
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET role = ?, updated_at = ? WHERE id = ?`,
+		role, formatTime(time.Now()), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) UpdateUserEmailVerified(ctx context.Context, id, newEmail string) error {
+	normEmail := strings.ToLower(strings.TrimSpace(newEmail))
+	now := formatTime(time.Now())
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE users SET email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?`,
+		normEmail, now, now, id)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return ErrEmailExists
+		}
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
