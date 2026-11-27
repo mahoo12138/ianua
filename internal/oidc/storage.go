@@ -253,6 +253,12 @@ func (s *Storage) TokenRequestByRefreshToken(ctx context.Context, refreshToken s
 		if err != nil || u.State != "active" {
 			return nil, op.ErrInvalidRefreshToken
 		}
+		if tok.ClientID != "" {
+			allowed, err := s.Store.UserAllowedForClient(ctx, tok.UserID, tok.ClientID)
+			if err != nil || !allowed {
+				return nil, op.ErrInvalidRefreshToken
+			}
+		}
 	}
 	return &refreshTokenReq{tok: tok}, nil
 }
@@ -445,6 +451,13 @@ func (s *Storage) SetUserinfoFromScopes(ctx context.Context, userinfo *oidc.User
 	}
 	verifyEnabled := s.EmailVerificationEnabled != nil && s.EmailVerificationEnabled(ctx)
 	PopulateUserInfo(userinfo, u, scopes, verifyEnabled)
+	if slices.Contains(scopes, ScopeGroups) {
+		groups, err := s.Store.ListUserGroupNames(ctx, userID)
+		if err != nil {
+			return err
+		}
+		PopulateUserGroups(userinfo, scopes, groups)
+	}
 	return nil
 }
 
@@ -457,8 +470,21 @@ func (s *Storage) SetUserinfoFromToken(ctx context.Context, userinfo *oidc.UserI
 	if err != nil || u.State != "active" {
 		return errors.New("user not active")
 	}
+	if tok.ClientID != "" && tok.UserID != "" {
+		allowed, err := s.Store.UserAllowedForClient(ctx, tok.UserID, tok.ClientID)
+		if err != nil || !allowed {
+			return errors.New("access denied by group policy")
+		}
+	}
 	verifyEnabled := s.EmailVerificationEnabled != nil && s.EmailVerificationEnabled(ctx)
 	PopulateUserInfo(userinfo, u, tok.Scopes, verifyEnabled)
+	if slices.Contains(tok.Scopes, ScopeGroups) {
+		groups, err := s.Store.ListUserGroupNames(ctx, tok.UserID)
+		if err != nil {
+			return err
+		}
+		PopulateUserGroups(userinfo, tok.Scopes, groups)
+	}
 	return nil
 }
 
@@ -484,6 +510,11 @@ func (s *Storage) SetIntrospectionFromToken(ctx context.Context, resp *oidc.Intr
 			ui := new(oidc.UserInfo)
 			verifyEnabled := s.EmailVerificationEnabled != nil && s.EmailVerificationEnabled(ctx)
 			PopulateUserInfo(ui, u, tok.Scopes, verifyEnabled)
+			if slices.Contains(tok.Scopes, ScopeGroups) {
+				if groups, err := s.Store.ListUserGroupNames(ctx, tok.UserID); err == nil {
+					PopulateUserGroups(ui, tok.Scopes, groups)
+				}
+			}
 			resp.SetUserInfo(ui)
 		}
 	}
@@ -491,7 +522,17 @@ func (s *Storage) SetIntrospectionFromToken(ctx context.Context, resp *oidc.Intr
 }
 
 func (s *Storage) GetPrivateClaimsFromScopes(ctx context.Context, userID, clientID string, scopes []string) (map[string]any, error) {
-	return nil, nil
+	if !slices.Contains(scopes, ScopeGroups) || userID == "" || userID == clientID {
+		return nil, nil
+	}
+	groups, err := s.Store.ListUserGroupNames(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if groups == nil {
+		groups = []string{}
+	}
+	return map[string]any{"groups": groups}, nil
 }
 
 func (s *Storage) GetKeyByIDAndClientID(ctx context.Context, keyID, clientID string) (*jose.JSONWebKey, error) {

@@ -9,6 +9,8 @@ import (
 	"ianua/internal/store"
 )
 
+const ScopeGroups = "groups"
+
 // PopulateUserInfo maps a user's stored identity fields onto an OIDC UserInfo object
 // honoring the granted scopes.
 func PopulateUserInfo(info *oidc.UserInfo, u *store.User, scopes []string, emailVerificationEnabled bool) {
@@ -44,6 +46,17 @@ func PopulateUserInfo(info *oidc.UserInfo, u *store.User, scopes []string, email
 			info.Picture = pic
 		}
 	}
+}
+
+// PopulateUserGroups attaches the "groups" claim array when the groups scope was granted.
+func PopulateUserGroups(info *oidc.UserInfo, scopes, groups []string) {
+	if info == nil || !slices.Contains(scopes, ScopeGroups) {
+		return
+	}
+	if groups == nil {
+		groups = []string{}
+	}
+	info.AppendClaims("groups", groups)
 }
 
 // SafePictureURL only permits absolute http/https URLs.

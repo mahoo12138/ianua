@@ -11,6 +11,7 @@ import (
 	"net/smtp"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,7 @@ type EmailRenderer interface {
 
 // Mailer sends transactional emails over SMTP/SMTPS and logs every attempt to SQLite.
 type Mailer struct {
+	mu       sync.RWMutex
 	SMTPURI  string
 	FromAddr string
 	SiteName string
@@ -44,14 +46,41 @@ func New(smtpURI, fromAddr, siteName string, st *store.Store, renderer EmailRend
 	}
 }
 
+func (m *Mailer) Configure(smtpURI, fromAddr, siteName string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.SMTPURI = strings.TrimSpace(smtpURI)
+	m.FromAddr = strings.TrimSpace(fromAddr)
+	if strings.TrimSpace(siteName) != "" {
+		m.SiteName = strings.TrimSpace(siteName)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Mailer) snapshot() (smtpURI, fromAddr, siteName string) {
+	if m == nil {
+		return "", "", ""
+	}
+	m.mu.RLock()
+	smtpURI = m.SMTPURI
+	fromAddr = m.FromAddr
+	siteName = m.SiteName
+	m.mu.RUnlock()
+	return smtpURI, fromAddr, siteName
+}
+
 func (m *Mailer) Enabled() bool {
-	return m != nil && m.SMTPURI != ""
+	uri, _, _ := m.snapshot()
+	return m != nil && uri != ""
 }
 
 // SendCode renders templateType (e.g. "recovery_code", "verification_code") and delivers it to recipient.
 func (m *Mailer) SendCode(ctx context.Context, templateType, recipient, code string, ttlMinutes int) error {
+	uri, from, site := m.snapshot()
 	data := map[string]any{
-		"SiteName":   m.SiteName,
+		"SiteName":   site,
 		"Recipient":  recipient,
 		"Code":       code,
 		"TTLMinutes": ttlMinutes,
@@ -62,22 +91,77 @@ func (m *Mailer) SendCode(ctx context.Context, templateType, recipient, code str
 		return err
 	}
 	if subject == "" {
-		subject = m.SiteName + " 验证码"
+		subject = site + " 验证码"
 	}
 
-	if !m.Enabled() {
+	if uri == "" {
 		err := errors.New("SMTP 未配置")
 		log.Printf("mail: 跳过发送 %s 至 %s（%v）", templateType, recipient, err)
 		m.record(ctx, recipient, templateType, subject, "failed", err.Error())
 		return err
 	}
 
-	if err := m.deliver(ctx, recipient, subject, body); err != nil {
+	if err := m.deliverWith(ctx, uri, from, site, recipient, subject, body); err != nil {
 		log.Printf("mail: 发送 %s 至 %s 失败: %v", templateType, recipient, err)
 		m.record(ctx, recipient, templateType, subject, "failed", err.Error())
 		return err
 	}
 	m.record(ctx, recipient, templateType, subject, "sent", "")
+	return nil
+}
+
+// SendLoginCode delivers both an OTP code and a magic link URL for passwordless email sign-in.
+func (m *Mailer) SendLoginCode(ctx context.Context, recipient, code, magicURL string, ttlMinutes int) error {
+	uri, from, site := m.snapshot()
+	data := map[string]any{
+		"SiteName":   site,
+		"Recipient":  recipient,
+		"Code":       code,
+		"MagicURL":   magicURL,
+		"TTLMinutes": ttlMinutes,
+	}
+	subject, body, err := m.Renderer.RenderEmail("login_code.txt", data)
+	if err != nil {
+		m.record(ctx, recipient, "login_code", "login_code", "failed", err.Error())
+		return err
+	}
+	if subject == "" {
+		subject = site + " 登录验证码与直达链接"
+	}
+	if uri == "" {
+		err := errors.New("SMTP 未配置")
+		log.Printf("mail: 跳过发送 login_code 至 %s（%v）", recipient, err)
+		m.record(ctx, recipient, "login_code", subject, "failed", err.Error())
+		return err
+	}
+	if err := m.deliverWith(ctx, uri, from, site, recipient, subject, body); err != nil {
+		log.Printf("mail: 发送 login_code 至 %s 失败: %v", recipient, err)
+		m.record(ctx, recipient, "login_code", subject, "failed", err.Error())
+		return err
+	}
+	m.record(ctx, recipient, "login_code", subject, "sent", "")
+	return nil
+}
+
+// SendTest delivers a diagnostic test email to verify SMTP connectivity and credentials.
+func (m *Mailer) SendTest(ctx context.Context, recipient string) error {
+	uri, from, site := m.snapshot()
+	if site == "" {
+		site = "ianua"
+	}
+	subject := site + " SMTP 连通性测试"
+	body := fmt.Sprintf("这是一封来自 %s 的 SMTP 连通性测试邮件（发送时间：%s）。",
+		site, time.Now().UTC().Format(time.RFC3339))
+	if uri == "" {
+		err := errors.New("SMTP 未配置")
+		m.record(ctx, recipient, "test", subject, "failed", err.Error())
+		return err
+	}
+	if err := m.deliverWith(ctx, uri, from, site, recipient, subject, body); err != nil {
+		m.record(ctx, recipient, "test", subject, "failed", err.Error())
+		return err
+	}
+	m.record(ctx, recipient, "test", subject, "sent", "")
 	return nil
 }
 
@@ -95,8 +179,8 @@ func (m *Mailer) record(ctx context.Context, recipient, templateType, subject, s
 	})
 }
 
-func (m *Mailer) deliver(ctx context.Context, to, subject, body string) error {
-	u, err := url.Parse(m.SMTPURI)
+func (m *Mailer) deliverWith(ctx context.Context, smtpURI, fromCfg, siteName, to, subject, body string) error {
+	u, err := url.Parse(smtpURI)
 	if err != nil {
 		return fmt.Errorf("解析 SMTP URI 失败: %w", err)
 	}
@@ -173,7 +257,7 @@ func (m *Mailer) deliver(ctx context.Context, to, subject, body string) error {
 		}
 	}
 
-	fromAddr := m.FromAddr
+	fromAddr := fromCfg
 	if fromAddr == "" && u.User != nil && strings.Contains(u.User.Username(), "@") {
 		fromAddr = u.User.Username()
 	}
@@ -192,7 +276,7 @@ func (m *Mailer) deliver(ctx context.Context, to, subject, body string) error {
 		return fmt.Errorf("DATA 失败: %w", err)
 	}
 
-	msg := buildMessage(m.SiteName, fromAddr, to, subject, body)
+	msg := buildMessage(siteName, fromAddr, to, subject, body)
 	if _, err := wc.Write([]byte(msg)); err != nil {
 		_ = wc.Close()
 		return fmt.Errorf("写入邮件正文失败: %w", err)

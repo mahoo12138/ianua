@@ -66,6 +66,11 @@ func (s *Service) HasWebAuthnMFA(ctx context.Context, userID string) bool {
 	return err == nil && n > 0
 }
 
+func (s *Service) HasPasskey(ctx context.Context, userID string) bool {
+	n, err := s.Store.CountWebAuthnCredentialsByUserAndKind(ctx, userID, WebAuthnKindPasskey)
+	return err == nil && n > 0
+}
+
 func (s *Service) ListWebAuthnCredentials(ctx context.Context, userID string) ([]store.WebAuthnCredential, error) {
 	return s.Store.ListWebAuthnCredentialsByUser(ctx, userID)
 }
@@ -407,6 +412,92 @@ func (s *Service) DeleteWebAuthnCredential(ctx context.Context, sess *store.Sess
 		return ErrPrivilegedRequired
 	}
 	return s.Store.DeleteWebAuthnCredential(ctx, u.ID, credID)
+}
+
+// BeginWebAuthnReauth starts a passkey assertion ceremony to elevate the current session's privileged window.
+func (s *Service) BeginWebAuthnReauth(ctx context.Context, _ *store.Session, u *store.User, ip string) (string, *protocol.CredentialAssertion, error) {
+	if !s.Limiter.Allow("reauth:ip:"+ip, 30, 15*time.Minute) ||
+		!s.Limiter.Allow("reauth:user:"+u.ID, 10, 15*time.Minute) {
+		return "", nil, ErrRateLimited
+	}
+	pks, err := s.Store.ListWebAuthnCredentialsByUserAndKind(ctx, u.ID, WebAuthnKindPasskey)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(pks) == 0 {
+		return "", nil, ErrNoPasskeys
+	}
+	wa, err := s.newWebAuthn()
+	if err != nil {
+		return "", nil, err
+	}
+	opts, sessionData, err := wa.BeginLogin(
+		waUser{user: u, creds: toWebAuthnCreds(pks)},
+		webauthn.WithUserVerification(protocol.VerificationRequired),
+	)
+	if err != nil {
+		return "", nil, err
+	}
+	sessJSON, err := json.Marshal(sessionData)
+	if err != nil {
+		return "", nil, err
+	}
+	chID := uuid.NewString()
+	now := s.now()
+	if err := s.Store.CreateWebAuthnChallenge(ctx, &store.WebAuthnChallenge{
+		ID:          chID,
+		Purpose:     "reauth_passkey",
+		UserID:      u.ID,
+		SessionJSON: string(sessJSON),
+		ExpiresAt:   now.Add(WebAuthnChallengeTTL),
+		CreatedAt:   now,
+	}); err != nil {
+		return "", nil, err
+	}
+	return chID, opts, nil
+}
+
+// FinishWebAuthnReauth verifies a passkey assertion and extends sess.ReauthenticatedAt.
+func (s *Service) FinishWebAuthnReauth(ctx context.Context, sess *store.Session, u *store.User, challengeID, ip string, parsed *protocol.ParsedCredentialAssertionData) error {
+	if !s.Limiter.Allow("reauth:ip:"+ip, 30, 15*time.Minute) ||
+		!s.Limiter.Allow("reauth:user:"+u.ID, 10, 15*time.Minute) {
+		return ErrRateLimited
+	}
+	ch, err := s.Store.ConsumeWebAuthnChallenge(ctx, challengeID, "reauth_passkey")
+	if err != nil || ch.UserID != u.ID {
+		return ErrWebAuthnChallengeInvalid
+	}
+	var sessionData webauthn.SessionData
+	if err := json.Unmarshal([]byte(ch.SessionJSON), &sessionData); err != nil {
+		return ErrWebAuthnChallengeInvalid
+	}
+	pks, err := s.Store.ListWebAuthnCredentialsByUserAndKind(ctx, u.ID, WebAuthnKindPasskey)
+	if err != nil || len(pks) == 0 {
+		return ErrNoPasskeys
+	}
+	wa, err := s.newWebAuthn()
+	if err != nil {
+		return err
+	}
+	cred, err := wa.ValidateLogin(waUser{user: u, creds: toWebAuthnCreds(pks)}, sessionData, parsed)
+	if err != nil {
+		return ErrWebAuthnInvalid
+	}
+	stored := findStoredCredByID(pks, cred.ID)
+	if stored == nil {
+		return ErrWebAuthnInvalid
+	}
+	now := s.now()
+	if cred.Authenticator.CloneWarning {
+		_ = s.Store.UpdateWebAuthnCredentialUsage(ctx, stored.ID, stored.SignCount, true, cred.Flags.BackupEligible, cred.Flags.BackupState, now)
+		return ErrWebAuthnCloned
+	}
+	_ = s.Store.UpdateWebAuthnCredentialUsage(ctx, stored.ID, cred.Authenticator.SignCount, false, cred.Flags.BackupEligible, cred.Flags.BackupState, now)
+	if err := s.Store.UpdateSessionReauth(ctx, sess.ID, now); err != nil {
+		return err
+	}
+	sess.ReauthenticatedAt = now
+	return nil
 }
 
 func (s *Service) AdminDeleteWebAuthnCredential(ctx context.Context, userID, credID string) error {

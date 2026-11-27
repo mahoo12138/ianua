@@ -90,7 +90,7 @@ func (a *clientAdapter) RestrictAdditionalAccessTokenScopes() func(scopes []stri
 
 func (a *clientAdapter) IsScopeAllowed(scope string) bool {
 	if strings.TrimSpace(a.c.Scope) == "" {
-		return scope == oidc.ScopeOpenID || scope == oidc.ScopeProfile || scope == oidc.ScopeEmail || scope == oidc.ScopeOfflineAccess
+		return scope == oidc.ScopeOpenID || scope == oidc.ScopeProfile || scope == oidc.ScopeEmail || scope == oidc.ScopeOfflineAccess || scope == ScopeGroups
 	}
 	for _, allowed := range strings.Fields(a.c.Scope) {
 		if allowed == scope {

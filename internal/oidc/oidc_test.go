@@ -341,3 +341,280 @@ func TestOIDCPublicClientBasicAndClientCredentials(t *testing.T) {
 		t.Fatalf("unexpected introspection response: %+v", ir)
 	}
 }
+
+func TestOIDCGroupsClaimAndRefreshACL(t *testing.T) {
+	ctx := context.Background()
+	prov, _, st, _ := setupTestProvider(t)
+
+	// Verify discovery exposes groups scope & claim
+	rr := httptest.NewRecorder()
+	prov.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/.well-known/openid-configuration", nil))
+	var disc zoidc.DiscoveryConfiguration
+	if err := json.Unmarshal(rr.Body.Bytes(), &disc); err != nil {
+		t.Fatal(err)
+	}
+	hasGroupsScope := false
+	for _, sc := range disc.ScopesSupported {
+		if sc == "groups" {
+			hasGroupsScope = true
+		}
+	}
+	hasGroupsClaim := false
+	for _, cl := range disc.ClaimsSupported {
+		if cl == "groups" {
+			hasGroupsClaim = true
+		}
+	}
+	if !hasGroupsScope || !hasGroupsClaim {
+		t.Fatalf("discovery missing groups support: scopes=%v claims=%v", disc.ScopesSupported, disc.ClaimsSupported)
+	}
+
+	// Seed user, groups, and group-restricted client
+	user := &store.User{ID: "u-grp-1", Email: "grp@example.com", Name: "GroupUser", State: "active"}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.CreateGroup(ctx, &store.Group{ID: "g-eng", Name: "engineering"})
+	_ = st.CreateGroup(ctx, &store.Group{ID: "g-ops", Name: "ops"})
+	_ = st.SetUserGroups(ctx, user.ID, []string{"g-eng", "g-ops"})
+
+	secret := "grp-secret"
+	hash, _ := icrypto.HashPassword(secret)
+	if err := st.CreateClient(ctx, &store.OIDCClient{
+		ClientID:                "acl-client",
+		ClientName:              "ACL App",
+		ClientSecretHash:        hash,
+		RedirectURIs:            []string{"https://acl.example.com/cb"},
+		GrantTypes:              []string{"authorization_code", "refresh_token"},
+		ResponseTypes:           []string{"code"},
+		Scope:                   "openid profile email groups offline_access",
+		TokenEndpointAuthMethod: "client_secret_post",
+		AccessPolicy:            "groups",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetClientAllowedGroups(ctx, "acl-client", []string{"g-eng"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Authorize + exchange code with groups scope
+	verifier := "groups-pkce-verifier-0123456789abcdefghijk"
+	authURL := "/oauth2/auth?" + url.Values{
+		"client_id":             {"acl-client"},
+		"redirect_uri":          {"https://acl.example.com/cb"},
+		"response_type":         {"code"},
+		"scope":                 {"openid profile email groups offline_access"},
+		"state":                 {"st-grp"},
+		"code_challenge":        {pkceS256(verifier)},
+		"code_challenge_method": {"S256"},
+	}.Encode()
+	rr = httptest.NewRecorder()
+	prov.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, authURL, nil))
+	loc, _ := url.Parse(rr.Header().Get("Location"))
+	authReqID := loc.Query().Get("auth_req")
+
+	if err := st.CompleteAuthRequest(ctx, authReqID, user.ID, "sess-grp", time.Now().UTC(), []string{"pwd"}, "aal1", []string{"openid", "profile", "email", "groups", "offline_access"}); err != nil {
+		t.Fatal(err)
+	}
+	rr = httptest.NewRecorder()
+	prov.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/oauth2/auth/callback?id="+url.QueryEscape(authReqID), nil))
+	cbLoc, _ := url.Parse(rr.Header().Get("Location"))
+	code := cbLoc.Query().Get("code")
+
+	tokForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {"https://acl.example.com/cb"},
+		"client_id":     {"acl-client"},
+		"client_secret": {secret},
+		"code_verifier": {verifier},
+	}
+	tokReq := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(tokForm.Encode()))
+	tokReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr = httptest.NewRecorder()
+	prov.ServeHTTP(rr, tokReq)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("token status = %d: %s", rr.Code, rr.Body.String())
+	}
+	var tokResp zoidc.AccessTokenResponse
+	_ = json.Unmarshal(rr.Body.Bytes(), &tokResp)
+
+	// Verify groups array claim in ID Token
+	jwksRR := httptest.NewRecorder()
+	prov.ServeHTTP(jwksRR, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
+	var jwks jose.JSONWebKeySet
+	_ = json.Unmarshal(jwksRR.Body.Bytes(), &jwks)
+	sig, err := jose.ParseSigned(tokResp.IDToken, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawClaims, err := sig.Verify(&jwks.Keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idClaims map[string]any
+	_ = json.Unmarshal(rawClaims, &idClaims)
+	idGroups, _ := idClaims["groups"].([]any)
+	if len(idGroups) != 2 {
+		t.Fatalf("expected 2 groups in id_token, got %#v (all claims=%v)", idClaims["groups"], idClaims)
+	}
+
+	// Verify groups array claim in /userinfo
+	uiReq := httptest.NewRequest(http.MethodGet, "/userinfo", nil)
+	uiReq.Header.Set("Authorization", "Bearer "+tokResp.AccessToken)
+	rr = httptest.NewRecorder()
+	prov.ServeHTTP(rr, uiReq)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("userinfo status = %d: %s", rr.Code, rr.Body.String())
+	}
+	var uiRaw map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &uiRaw)
+	uiGroups, _ := uiRaw["groups"].([]any)
+	if len(uiGroups) != 2 {
+		t.Fatalf("expected 2 groups in /userinfo, got %#v (all=%v)", uiRaw["groups"], uiRaw)
+	}
+
+	// Remove user from g-eng -> Refresh Token exchange AND /userinfo must now be denied
+	if err := st.SetUserGroups(ctx, user.ID, []string{"g-ops"}); err != nil {
+		t.Fatal(err)
+	}
+	rfForm := url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {tokResp.RefreshToken},
+		"client_id":     {"acl-client"},
+		"client_secret": {secret},
+	}
+	rfReq := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(rfForm.Encode()))
+	rfReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr = httptest.NewRecorder()
+	prov.ServeHTTP(rr, rfReq)
+	if rr.Code == http.StatusOK {
+		t.Fatalf("refresh_token must fail once user is removed from allowed group")
+	}
+
+	uiReq2 := httptest.NewRequest(http.MethodGet, "/userinfo", nil)
+	uiReq2.Header.Set("Authorization", "Bearer "+tokResp.AccessToken)
+	rr = httptest.NewRecorder()
+	prov.ServeHTTP(rr, uiReq2)
+	if rr.Code == http.StatusOK {
+		t.Fatalf("/userinfo must reject token once user is removed from allowed group")
+	}
+}
+
+func TestMilestone4KeyRotationZeroDowntime(t *testing.T) {
+	prov, _, st, cfg := setupTestProvider(t)
+	ctx := context.Background()
+
+	// Seed user + public PKCE client
+	pwHash, _ := icrypto.HashPassword("StrongPass123")
+	user := &store.User{ID: uuid.NewString(), Email: "rot@example.com", Name: "RotUser", PasswordHash: pwHash, State: "active"}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateClient(ctx, &store.OIDCClient{
+		ClientID:                "rot-client",
+		ClientName:              "RotApp",
+		RedirectURIs:            []string{"https://rot.example.com/cb"},
+		GrantTypes:              []string{"authorization_code"},
+		ResponseTypes:           []string{"code"},
+		TokenEndpointAuthMethod: "none",
+		AccessPolicy:            "all",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	issueIDToken := func(tag string) string {
+		verifier := "verifier-rot-" + tag + "-0123456789012345678901234567890"
+		authURL := "/oauth2/auth?" + url.Values{
+			"client_id":             {"rot-client"},
+			"redirect_uri":          {"https://rot.example.com/cb"},
+			"response_type":         {"code"},
+			"scope":                 {"openid profile email"},
+			"state":                 {"st-" + tag},
+			"code_challenge":        {pkceS256(verifier)},
+			"code_challenge_method": {"S256"},
+		}.Encode()
+		rr := httptest.NewRecorder()
+		prov.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, authURL, nil))
+		loc, _ := url.Parse(rr.Header().Get("Location"))
+		arID := loc.Query().Get("auth_req")
+		if err := st.CompleteAuthRequest(ctx, arID, user.ID, "sess-rot", time.Now().UTC(), []string{"pwd"}, "aal1", []string{"openid", "profile", "email"}); err != nil {
+			t.Fatal(err)
+		}
+		rr = httptest.NewRecorder()
+		prov.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/oauth2/auth/callback?id="+url.QueryEscape(arID), nil))
+		cbLoc, _ := url.Parse(rr.Header().Get("Location"))
+		code := cbLoc.Query().Get("code")
+		tokForm := url.Values{
+			"grant_type":    {"authorization_code"},
+			"code":          {code},
+			"redirect_uri":  {"https://rot.example.com/cb"},
+			"client_id":     {"rot-client"},
+			"code_verifier": {verifier},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(tokForm.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr = httptest.NewRecorder()
+		prov.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("token %s = %d: %s", tag, rr.Code, rr.Body.String())
+		}
+		var resp zoidc.AccessTokenResponse
+		_ = json.Unmarshal(rr.Body.Bytes(), &resp)
+		return resp.IDToken
+	}
+
+	keysBefore, _ := st.ListOIDCKeys(ctx)
+	if len(keysBefore) != 1 || keysBefore[0].Status != "active" {
+		t.Fatalf("unexpected initial keys: %+v", keysBefore)
+	}
+	oldKID := keysBefore[0].ID
+	oldToken := issueIDToken("before")
+
+	// Rotate to k2
+	k2, err := GenerateSigningKey(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RotateOIDCKey(ctx, k2); err != nil {
+		t.Fatal(err)
+	}
+
+	newToken := issueIDToken("after")
+	newSig, err := jose.ParseSigned(newToken, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil || len(newSig.Signatures) == 0 || newSig.Signatures[0].Header.KeyID != k2.ID {
+		t.Fatalf("expected new token signed by rotated key %s, got %+v (err=%v)", k2.ID, newSig, err)
+	}
+
+	// JWKS must expose BOTH k1 (verify_only) and k2 (active) so oldToken verifies without downtime
+	jwksRR := httptest.NewRecorder()
+	prov.ServeHTTP(jwksRR, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
+	var jwks jose.JSONWebKeySet
+	_ = json.Unmarshal(jwksRR.Body.Bytes(), &jwks)
+	if len(jwks.Keys) != 2 {
+		t.Fatalf("expected 2 keys in JWKS after rotation, got %d", len(jwks.Keys))
+	}
+	keyMap := map[string]*jose.JSONWebKey{}
+	for i := range jwks.Keys {
+		keyMap[jwks.Keys[i].KeyID] = &jwks.Keys[i]
+	}
+	oldSig, err := jose.ParseSigned(oldToken, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldSig.Verify(keyMap[oldKID]); err != nil {
+		t.Fatalf("old token failed verification against rotated JWKS: %v", err)
+	}
+
+	// Deleting old verify_only key shrinks JWKS back to k2
+	if err := st.DeleteVerifyOnlyOIDCKey(ctx, oldKID); err != nil {
+		t.Fatal(err)
+	}
+	jwksRR2 := httptest.NewRecorder()
+	prov.ServeHTTP(jwksRR2, httptest.NewRequest(http.MethodGet, "/.well-known/jwks.json", nil))
+	var jwks2 jose.JSONWebKeySet
+	_ = json.Unmarshal(jwksRR2.Body.Bytes(), &jwks2)
+	if len(jwks2.Keys) != 1 || jwks2.Keys[0].KeyID != k2.ID {
+		t.Fatalf("expected only k2 (%s) after cleanup, got %+v", k2.ID, jwks2.Keys)
+	}
+}

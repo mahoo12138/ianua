@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
 	"ianua/internal/config"
 	icrypto "ianua/internal/crypto"
 	imail "ianua/internal/mail"
@@ -14,12 +16,14 @@ import (
 )
 
 type captureMailRenderer struct {
-	lastCode string
+	lastCode     string
+	lastMagicURL string
 }
 
 func (c *captureMailRenderer) RenderEmail(name string, data any) (string, string, error) {
 	m := data.(map[string]any)
 	c.lastCode, _ = m["Code"].(string)
+	c.lastMagicURL, _ = m["MagicURL"].(string)
 	return "Code: " + c.lastCode, "Your code is " + c.lastCode, nil
 }
 
@@ -202,4 +206,277 @@ func TestRateLimiterWindow(t *testing.T) {
 		t.Fatal("attempt after window expires should be allowed")
 	}
 	_ = icrypto.SHA256Hex("x")
+}
+
+func TestUpdateProfileResetsVerificationOnEmailChange(t *testing.T) {
+	ctx := context.Background()
+	svc, mr := newTestService(t)
+
+	reg, err := svc.Register(ctx, "owner@example.com", "Owner", "StrongPass123", "10.0.0.1", "ua")
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if reg.User.EmailVerifiedAt == nil {
+		t.Fatal("bootstrap owner should start verified")
+	}
+
+	// Updating only name must preserve EmailVerifiedAt.
+	if err := svc.UpdateProfile(ctx, reg.User, "owner@example.com", "Owner Renamed", "", true); err != nil {
+		t.Fatalf("UpdateProfile same email: %v", err)
+	}
+	reloaded, err := svc.Store.GetUserByID(ctx, reg.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.EmailVerifiedAt == nil || reloaded.Name != "Owner Renamed" {
+		t.Fatalf("same-email update should keep verified status and update name: %+v", reloaded)
+	}
+
+	// Issue a verification code before changing email (SMTP is unconfigured in test harness,
+	// so RenderEmail captures the code and SendCode returns "SMTP 未配置").
+	if err := svc.RequestVerification(ctx, reg.User, "10.0.0.1"); err != nil && err.Error() != "SMTP 未配置" {
+		t.Fatalf("RequestVerification: %v", err)
+	}
+	oldCode := mr.lastCode
+	if len(oldCode) != 6 {
+		t.Fatalf("expected 6-digit code, got %q", oldCode)
+	}
+
+	// Changing email must clear EmailVerifiedAt and invalidate old verification codes.
+	if err := svc.UpdateProfile(ctx, reg.User, "new@example.com", "Owner Renamed", "", true); err != nil {
+		t.Fatalf("UpdateProfile new email: %v", err)
+	}
+	if reg.User.Email != "new@example.com" || reg.User.EmailVerifiedAt != nil {
+		t.Fatalf("in-memory user not updated properly: %+v", reg.User)
+	}
+	reloaded2, err := svc.Store.GetUserByID(ctx, reg.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded2.Email != "new@example.com" || reloaded2.EmailVerifiedAt != nil {
+		t.Fatalf("expected email_verified_at cleared in store after email change: %+v", reloaded2)
+	}
+	if err := svc.ConfirmVerification(ctx, reloaded2, oldCode); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("old verification code should be invalidated after email change, got %v", err)
+	}
+}
+
+func TestRolesSlidingSessionsEmailChangeAndInvite(t *testing.T) {
+	ctx := context.Background()
+	svc, mr := newTestService(t)
+	now := time.Now().UTC()
+	svc.NowFn = func() time.Time { return now }
+
+	// 1. Owner + admin role promotion + owner protection
+	ownerRes, err := svc.Register(ctx, "owner@example.com", "Owner", "StrongPass123", "10.0.0.1", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AdminSetUserRole(ctx, ownerRes.User.ID, "user"); !errors.Is(err, ErrOwnerProtected) {
+		t.Fatalf("expected ErrOwnerProtected demoting owner, got %v", err)
+	}
+
+	// Disable public registration & create an invitation bound to a group + email
+	if err := svc.SetSitePolicy(ctx, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Register(ctx, "blocked@example.com", "Blocked", "StrongPass123", "10.0.0.2", "ua"); !errors.Is(err, ErrRegistrationDisabled) {
+		t.Fatalf("expected ErrRegistrationDisabled, got %v", err)
+	}
+	if err := svc.Store.CreateGroup(ctx, &store.Group{ID: "g-devs", Name: "devs"}); err != nil {
+		t.Fatal(err)
+	}
+	exp := now.Add(24 * time.Hour)
+	if err := svc.Store.CreateInvitation(ctx, &store.Invitation{
+		ID: "inv-dev", TokenHash: icrypto.SHA256Hex("secret-invite-token"),
+		Email: "bob@example.com", MaxUses: 1, GroupIDs: []string{"g-devs"}, ExpiresAt: &exp,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wrong email rejected; right email allowed while public reg is off & auto-verified + assigned group
+	if _, err := svc.RegisterWithInvite(ctx, "secret-invite-token", "other@example.com", "Other", "StrongPass123", "10.0.0.2", "ua"); !errors.Is(err, ErrInvitationEmailMismatch) {
+		t.Fatalf("expected ErrInvitationEmailMismatch, got %v", err)
+	}
+	bobRes, err := svc.RegisterWithInvite(ctx, "secret-invite-token", "bob@example.com", "Bob", "StrongPass123", "10.0.0.2", "ua")
+	if err != nil {
+		t.Fatalf("RegisterWithInvite bob: %v", err)
+	}
+	if bobRes.NeedsVerification || bobRes.User.EmailVerifiedAt == nil {
+		t.Fatalf("bound invite email should be auto-verified: %+v", bobRes.User)
+	}
+	if svc.IsAdmin(ctx, bobRes.User) {
+		t.Fatal("Bob should not start as admin")
+	}
+	if err := svc.AdminSetUserRole(ctx, bobRes.User.ID, "admin"); err != nil {
+		t.Fatalf("AdminSetUserRole: %v", err)
+	}
+	bobLoaded, _ := svc.Store.GetUserByID(ctx, bobRes.User.ID)
+	if !svc.IsAdmin(ctx, bobLoaded) {
+		t.Fatal("Bob should be admin after role update")
+	}
+	bobGroups, _ := svc.Store.ListUserGroupNames(ctx, bobRes.User.ID)
+	if len(bobGroups) != 1 || bobGroups[0] != "devs" {
+		t.Fatalf("expected Bob in devs group, got %v", bobGroups)
+	}
+
+	// 2. Sliding session policy with 10-minute touch throttle & absolute ceiling
+	if err := svc.SetSessionPolicy(ctx, 2, 1); !errors.Is(err, ErrInvalidSessionPolicy) {
+		t.Fatalf("expected ErrInvalidSessionPolicy when max < idle, got %v", err)
+	}
+	if err := svc.SetSessionPolicy(ctx, 2, 5); err != nil {
+		t.Fatal(err)
+	}
+	loginRes, err := svc.LoginPassword(ctx, "bob@example.com", "StrongPass123", "10.0.0.3", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origExp := loginRes.Session.ExpiresAt
+
+	// Within 5 min (< 10m throttle): AuthenticateSession should NOT extend ExpiresAt
+	now = now.Add(5 * time.Minute)
+	s1, _, err := svc.AuthenticateSession(ctx, loginRes.RawSessionToken)
+	if err != nil || !s1.ExpiresAt.Equal(origExp) {
+		t.Fatalf("within touch interval expected unchanged ExpiresAt (%v vs %v, err=%v)", s1.ExpiresAt, origExp, err)
+	}
+
+	// After 15 min (>= 10m throttle): ExpiresAt slides forward
+	now = now.Add(15 * time.Minute)
+	s2, _, err := svc.AuthenticateSession(ctx, loginRes.RawSessionToken)
+	if err != nil || !s2.ExpiresAt.After(origExp) {
+		t.Fatalf("after touch interval expected slid ExpiresAt > %v, got %+v (err=%v)", origExp, s2, err)
+	}
+
+	// Past idle timeout -> rejected & revoked
+	now = now.Add(3 * time.Hour)
+	if _, _, err := svc.AuthenticateSession(ctx, loginRes.RawSessionToken); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after idle timeout, got %v", err)
+	}
+
+	// 3. Verified email change keeps old email until OTP code confirmed
+	if _, err := svc.RequestEmailChange(ctx, bobLoaded, "bob-new@example.com", "10.0.0.3"); err != nil && err.Error() != "SMTP 未配置" {
+		t.Fatalf("RequestEmailChange: %v", err)
+	}
+	code := mr.lastCode
+	if len(code) != 6 {
+		t.Fatalf("expected 6-digit code, got %q", code)
+	}
+	if err := svc.ConfirmEmailChange(ctx, bobLoaded, "bob-new@example.com", "000000"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("wrong email change code = %v, want ErrInvalidCode", err)
+	}
+	bobBefore, _ := svc.Store.GetUserByID(ctx, bobLoaded.ID)
+	if bobBefore.Email != "bob@example.com" {
+		t.Fatalf("old email should remain unchanged before confirmation, got %s", bobBefore.Email)
+	}
+	if err := svc.ConfirmEmailChange(ctx, bobLoaded, "bob-new@example.com", code); err != nil {
+		t.Fatalf("ConfirmEmailChange: %v", err)
+	}
+	bobAfter, _ := svc.Store.GetUserByID(ctx, bobLoaded.ID)
+	if bobAfter.Email != "bob-new@example.com" || bobAfter.EmailVerifiedAt == nil {
+		t.Fatalf("expected new verified email after confirmation, got %+v", bobAfter)
+	}
+}
+
+func TestMilestone4EmailPasswordlessLoginAndMagicLink(t *testing.T) {
+	ctx := context.Background()
+	svc, mr := newTestService(t)
+
+	// Disabled by default
+	if svc.EmailLoginEnabled(ctx) {
+		t.Fatal("email login should be disabled by default")
+	}
+	if _, err := svc.RequestEmailLogin(ctx, "alice@example.com", "", "", "1.2.3.4"); !errors.Is(err, ErrEmailLoginDisabled) {
+		t.Fatalf("expected ErrEmailLoginDisabled, got %v", err)
+	}
+
+	if err := svc.SetEmailLoginEnabled(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register Alice (owner)
+	regRes, err := svc.Register(ctx, "alice@example.com", "Alice", "StrongPass123", "1.2.3.4", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Anti-enumeration for unknown email
+	matched, err := svc.RequestEmailLogin(ctx, "nobody@example.com", "", "", "1.2.3.4")
+	if err != nil || matched {
+		t.Fatalf("unknown email RequestEmailLogin = (%v, %v), want (false, nil)", matched, err)
+	}
+
+	// Request login code + magic URL for Alice
+	matched, err = svc.RequestEmailLogin(ctx, "alice@example.com", "ar-1", "/welcome", "1.2.3.4")
+	if err != nil || !matched {
+		t.Fatalf("RequestEmailLogin alice = (%v, %v)", matched, err)
+	}
+	if len(mr.lastCode) != 6 || mr.lastMagicURL == "" {
+		t.Fatalf("expected 6-digit code and magic URL, got code=%q magic=%q", mr.lastCode, mr.lastMagicURL)
+	}
+
+	// Wrong code rejected
+	if _, err := svc.ConfirmEmailLoginCode(ctx, "alice@example.com", "000000", "1.2.3.4", "ua", "", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("wrong OTP code = %v, want ErrInvalidCode", err)
+	}
+
+	// Valid OTP code succeeds and cannot be reused
+	res, err := svc.ConfirmEmailLoginCode(ctx, "alice@example.com", mr.lastCode, "1.2.3.4", "ua", "/welcome", "ar-1")
+	if err != nil || res.RawSessionToken == "" || res.MFARequired {
+		t.Fatalf("ConfirmEmailLoginCode failed: res=%+v err=%v", res, err)
+	}
+	if _, err := svc.ConfirmEmailLoginCode(ctx, "alice@example.com", mr.lastCode, "1.2.3.4", "ua", "", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("reused OTP code must fail, got %v", err)
+	}
+
+	// Paired magic token from the same request is invalidated once OTP code is confirmed
+	uFirst, err := url.Parse(mr.lastMagicURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstMagic := uFirst.Query().Get("token")
+	if _, err := svc.ConfirmEmailMagicToken(ctx, firstMagic, "1.2.3.4", "ua", "", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("paired magic token after OTP confirm should be invalidated, got %v", err)
+	}
+
+	// Request a fresh email login and verify single-use magic token succeeds once
+	mr.lastMagicURL = ""
+	if _, err := svc.RequestEmailLogin(ctx, "alice@example.com", "", "", "1.2.3.4"); err != nil {
+		t.Fatal(err)
+	}
+	uParsed, err := url.Parse(mr.lastMagicURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawMagic := uParsed.Query().Get("token")
+	if rawMagic == "" {
+		t.Fatalf("magic URL missing token: %s", mr.lastMagicURL)
+	}
+	mRes, err := svc.ConfirmEmailMagicToken(ctx, rawMagic, "1.2.3.4", "ua", "", "")
+	if err != nil || mRes.RawSessionToken == "" {
+		t.Fatalf("ConfirmEmailMagicToken failed: %+v err=%v", mRes, err)
+	}
+	if _, err := svc.ConfirmEmailMagicToken(ctx, rawMagic, "1.2.3.4", "ua", "", ""); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("reused magic token must fail, got %v", err)
+	}
+
+	// MFA enforcement still applies after email passwordless login
+	setup, err := svc.BeginTOTPEnroll(ctx, regRes.Session, regRes.User)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totpCode, err := totp.GenerateCode(setup.Secret, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ConfirmTOTPEnroll(ctx, regRes.Session, regRes.User, totpCode); err != nil {
+		t.Fatal(err)
+	}
+	mr.lastCode = ""
+	if _, err := svc.RequestEmailLogin(ctx, "alice@example.com", "", "", "1.2.3.4"); err != nil {
+		t.Fatal(err)
+	}
+	mfaRes, err := svc.ConfirmEmailLoginCode(ctx, "alice@example.com", mr.lastCode, "1.2.3.4", "ua", "", "")
+	if err != nil || !mfaRes.MFARequired || mfaRes.RawMFAToken == "" || mfaRes.RawSessionToken != "" {
+		t.Fatalf("expected MFA challenge after passwordless email login, got %+v err=%v", mfaRes, err)
+	}
 }

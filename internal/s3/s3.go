@@ -2,6 +2,7 @@ package s3
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,6 +32,7 @@ var avatarTypes = map[string]string{
 
 // Client implements S3-compatible PutObject / DeleteObject using AWS SigV4 (pure Go stdlib).
 type Client struct {
+	mu         sync.RWMutex
 	Endpoint   string
 	Bucket     string
 	Region     string
@@ -54,15 +57,66 @@ func New(endpoint, bucket, region, accessKey, secretKey, publicBase string) *Cli
 	}
 }
 
+type clientSnapshot struct {
+	endpoint, bucket, region, accessKey, secretKey, publicBase string
+	httpClient                                                 *http.Client
+}
+
+func (s clientSnapshot) enabled() bool {
+	return s.endpoint != "" && s.bucket != "" && s.accessKey != "" && s.secretKey != ""
+}
+
+func (s clientSnapshot) publicBaseURL() string {
+	if s.publicBase != "" {
+		return s.publicBase
+	}
+	return s.endpoint + "/" + s.bucket
+}
+
+func (c *Client) Configure(endpoint, bucket, region, accessKey, secretKey, publicBase string) {
+	if c == nil {
+		return
+	}
+	if strings.TrimSpace(region) == "" {
+		region = "us-east-1"
+	}
+	c.mu.Lock()
+	c.Endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	c.Bucket = strings.TrimSpace(bucket)
+	c.Region = strings.TrimSpace(region)
+	c.AccessKey = strings.TrimSpace(accessKey)
+	c.SecretKey = strings.TrimSpace(secretKey)
+	c.PublicBase = strings.TrimRight(strings.TrimSpace(publicBase), "/")
+	c.mu.Unlock()
+}
+
+func (c *Client) snapshot() clientSnapshot {
+	if c == nil {
+		return clientSnapshot{}
+	}
+	c.mu.RLock()
+	snap := clientSnapshot{
+		endpoint:   c.Endpoint,
+		bucket:     c.Bucket,
+		region:     c.Region,
+		accessKey:  c.AccessKey,
+		secretKey:  c.SecretKey,
+		publicBase: c.PublicBase,
+		httpClient: c.HTTPClient,
+	}
+	c.mu.RUnlock()
+	if snap.region == "" {
+		snap.region = "us-east-1"
+	}
+	return snap
+}
+
 func (c *Client) Enabled() bool {
-	return c != nil && c.Endpoint != "" && c.Bucket != "" && c.AccessKey != "" && c.SecretKey != ""
+	return c != nil && c.snapshot().enabled()
 }
 
 func (c *Client) PublicBaseURL() string {
-	if c.PublicBase != "" {
-		return c.PublicBase
-	}
-	return c.Endpoint + "/" + c.Bucket
+	return c.snapshot().publicBaseURL()
 }
 
 func (c *Client) Put(key string, body []byte, contentType string) error {
@@ -73,11 +127,24 @@ func (c *Client) Delete(key string) error {
 	return c.do(http.MethodDelete, key, nil, "")
 }
 
+// TestConnection verifies S3 credentials and write/delete permissions using a tiny ephemeral probe object.
+func (c *Client) TestConnection(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	probeKey := fmt.Sprintf("%s_probe/ping-%d.txt", avatarKeyPrefix, time.Now().UTC().UnixNano())
+	if err := c.Put(probeKey, []byte("ianua-s3-probe"), "text/plain; charset=utf-8"); err != nil {
+		return err
+	}
+	return c.Delete(probeKey)
+}
+
 func (c *Client) do(method, key string, body []byte, contentType string) error {
-	if !c.Enabled() {
+	snap := c.snapshot()
+	if !snap.enabled() {
 		return fmt.Errorf("S3 未配置（S3_ENDPOINT/S3_BUCKET/密钥）")
 	}
-	target, err := url.Parse(c.Endpoint + "/" + escapePath(c.Bucket) + "/" + escapePath(key))
+	target, err := url.Parse(snap.endpoint + "/" + escapePath(snap.bucket) + "/" + escapePath(key))
 	if err != nil {
 		return err
 	}
@@ -102,11 +169,11 @@ func (c *Client) do(method, key string, body []byte, contentType string) error {
 		hashHex,
 	}, "\n")
 
-	scope := dateStamp + "/" + c.Region + "/s3/aws4_request"
+	scope := dateStamp + "/" + snap.region + "/s3/aws4_request"
 	sum := sha256.Sum256([]byte(canonicalRequest))
 	stringToSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(sum[:])
 
-	sig := hex.EncodeToString(hmacSHA256(c.signingKey(dateStamp), []byte(stringToSign)))
+	sig := hex.EncodeToString(hmacSHA256(signingKey(snap.secretKey, dateStamp, snap.region), []byte(stringToSign)))
 	req, err := http.NewRequest(method, target.String(), nil)
 	if err != nil {
 		return err
@@ -120,10 +187,10 @@ func (c *Client) do(method, key string, body []byte, contentType string) error {
 	}
 	req.Header.Set("x-amz-content-sha256", hashHex)
 	req.Header.Set("x-amz-date", amzDate)
-	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+c.AccessKey+"/"+scope+
+	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+snap.accessKey+"/"+scope+
 		", SignedHeaders="+signedHeaders+", Signature="+sig)
 
-	hc := c.HTTPClient
+	hc := snap.httpClient
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
@@ -145,9 +212,9 @@ func hmacSHA256(key, data []byte) []byte {
 	return h.Sum(nil)
 }
 
-func (c *Client) signingKey(dateStamp string) []byte {
-	k := hmacSHA256([]byte("AWS4"+c.SecretKey), []byte(dateStamp))
-	k = hmacSHA256(k, []byte(c.Region))
+func signingKey(secretKey, dateStamp, region string) []byte {
+	k := hmacSHA256([]byte("AWS4"+secretKey), []byte(dateStamp))
+	k = hmacSHA256(k, []byte(region))
 	k = hmacSHA256(k, []byte("s3"))
 	return hmacSHA256(k, []byte("aws4_request"))
 }
@@ -194,10 +261,11 @@ func (c *Client) AvatarPublicURL(key string) string {
 
 // AvatarKeyFromURL extracts the S3 object key if raw belongs to this bucket's avatars/ prefix.
 func (c *Client) AvatarKeyFromURL(raw string) string {
-	if raw == "" || !c.Enabled() {
+	snap := c.snapshot()
+	if raw == "" || !snap.enabled() {
 		return ""
 	}
-	for _, base := range []string{c.PublicBaseURL(), c.Endpoint + "/" + c.Bucket} {
+	for _, base := range []string{snap.publicBaseURL(), snap.endpoint + "/" + snap.bucket} {
 		if p := base + "/"; strings.HasPrefix(raw, p) {
 			key := strings.TrimPrefix(raw, p)
 			if strings.HasPrefix(key, avatarKeyPrefix) {

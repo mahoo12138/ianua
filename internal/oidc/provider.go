@@ -49,11 +49,11 @@ func NewProvider(ctx context.Context, cfg *config.Config, st *store.Store, email
 		CodeMethodS256:           true,
 		AuthMethodPost:           true,
 		GrantTypeRefreshToken:    true,
-		SupportedScopes:          []string{"openid", "profile", "email", "offline_access"},
+		SupportedScopes:          []string{"openid", "profile", "email", "groups", "offline_access"},
 		SupportedClaims: []string{
 			"sub", "aud", "exp", "iat", "iss", "auth_time", "nonce",
 			"acr", "amr", "c_hash", "at_hash", "scopes", "client_id", "azp",
-			"preferred_username", "name", "nickname", "picture", "email", "email_verified",
+			"preferred_username", "name", "nickname", "picture", "email", "email_verified", "groups",
 		},
 	}
 
@@ -89,19 +89,27 @@ func ensureSigningKey(ctx context.Context, cfg *config.Config, st *store.Store) 
 			return nil
 		}
 	}
-
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	k, err := GenerateSigningKey(cfg)
 	if err != nil {
 		return err
 	}
+	return st.CreateOIDCKey(ctx, k)
+}
+
+// GenerateSigningKey generates a fresh RSA-2048 signing key encrypted with cfg.AEADKey().
+func GenerateSigningKey(cfg *config.Config) (*store.OIDCKey, error) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, err
+	}
 	der, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 	encPEM, err := icrypto.Encrypt(cfg.AEADKey(), pemBytes)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	kid := uuid.NewString()
@@ -113,14 +121,14 @@ func ensureSigningKey(ctx context.Context, cfg *config.Config, st *store.Store) 
 	}
 	pubJSON, err := json.Marshal(jwk)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	return st.CreateOIDCKey(ctx, &store.OIDCKey{
+	return &store.OIDCKey{
 		ID:            kid,
 		Algorithm:     string(jose.RS256),
 		PrivatePEMEnc: encPEM,
 		PublicJWKJSON: string(pubJSON),
 		Status:        "active",
-	})
+	}, nil
 }
