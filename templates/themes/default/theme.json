@@ -1,8 +1,8 @@
 {
   "api_version": 2,
   "mode": "template",
-  "label": "Material You",
-  "desc": "基于品牌色种子生成的 Material 3 色板，配以大圆角卡片、填充式输入框、胶囊按钮与按压涟漪效果。",
-  "swatch": ["#3869ad", "#d8e2f7", "#f8f9ff", "#191c20"],
+  "label": "默认极简",
+  "desc": "与身份中心同源的中性极简风格，自适应浅色与深色模式，并联动站点品牌主色。",
+  "swatch": ["#262626", "#f5f5f5", "#ffffff", "#0e0e0e"],
   "flows": ["login", "registration", "mfa", "recovery", "verification", "consent", "logout", "error"]
 }

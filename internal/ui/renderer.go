@@ -47,11 +47,12 @@ var (
 var allAuthFlows = []string{"login", "registration", "mfa", "recovery", "verification", "consent", "logout", "error"}
 
 var builtinCatalog = map[string]ThemeInfo{
-	"default": {Label: "Material You", Desc: "基于品牌色种子生成的 Material 3 色板，配以大圆角卡片、填充式输入框、胶囊按钮与按压涟漪效果。", Swatch: []string{"#3869ad", "#d8e2f7", "#f8f9ff", "#191c20"}},
-	"aurora":  {Label: "暗色极光", Desc: "深空渐变光晕与玻璃拟态卡片，固定为暗色主题。", Swatch: []string{"#5b7cfa", "#38bdf8", "#12182f", "#070b18"}},
-	"split":   {Label: "分屏企业风", Desc: "左侧品牌展示区、右侧表单区，窄屏下折叠为顶部栏。", Swatch: []string{"#173d75", "#2f62ab", "#f6f8fb", "#101722"}},
-	"mono":    {Label: "极简纸感", Desc: "无卡片容器，采用细分割线与下划线输入框，呈纸面风格排版。", Swatch: []string{"#1c1b15", "#faf9f7", "#c9c6ba", "#8f8b7c"}},
-	"mc":      {Label: "像素方块", Desc: "Minecraft 经典主菜单风格：泥土纹理、草方块地平线、像素字体与闪烁标语。", Swatch: []string{"#7cbd6b", "#79553a", "#ffff55", "#4c7f30"}},
+	"default":  {Label: "默认极简", Desc: "与身份中心同源的中性极简风格，自适应浅色与深色模式，并联动站点品牌主色。", Swatch: []string{"#262626", "#f5f5f5", "#ffffff", "#0e0e0e"}},
+	"material": {Label: "Material You", Desc: "基于品牌色种子生成的 Material 3 色板，配以大圆角卡片、填充式输入框、胶囊按钮与按压涟漪效果。", Swatch: []string{"#3869ad", "#d8e2f7", "#f8f9ff", "#191c20"}},
+	"aurora":   {Label: "暗色极光", Desc: "深空渐变光晕与玻璃拟态卡片，固定为暗色主题。", Swatch: []string{"#5b7cfa", "#38bdf8", "#12182f", "#070b18"}},
+	"split":    {Label: "分屏企业风", Desc: "左侧品牌展示区、右侧表单区，窄屏下折叠为顶部栏。", Swatch: []string{"#173d75", "#2f62ab", "#f6f8fb", "#101722"}},
+	"mono":     {Label: "极简纸感", Desc: "无卡片容器，采用细分割线与下划线输入框，呈纸面风格排版。", Swatch: []string{"#1c1b15", "#faf9f7", "#c9c6ba", "#8f8b7c"}},
+	"mc":       {Label: "像素方块", Desc: "Minecraft 经典主菜单风格：泥土纹理、草方块地平线、像素字体与闪烁标语。", Swatch: []string{"#7cbd6b", "#79553a", "#ffff55", "#4c7f30"}},
 }
 
 var sharedPageFiles = []string{
