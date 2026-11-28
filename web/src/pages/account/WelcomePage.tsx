@@ -50,6 +50,12 @@ export function WelcomePage() {
     };
   }, [bootstrap?.authenticated]);
 
+  useEffect(() => {
+    if (!loading && (!bootstrap?.authenticated || !bootstrap.user)) {
+      window.location.replace(serverUrl("/login"));
+    }
+  }, [loading, bootstrap?.authenticated, bootstrap?.user]);
+
   if (loading) {
     return (
       <div className="mx-auto max-w-2xl space-y-4">
@@ -60,55 +66,7 @@ export function WelcomePage() {
   }
 
   if (!bootstrap?.authenticated || !bootstrap.user) {
-    const uninit = bootstrap?.site_uninitialized ?? false;
-    return (
-      <div className="mx-auto max-w-md py-8">
-        <Card>
-          <CardHeader>
-            <CardTitle>{uninit ? t("welcome.uninitTitle") : t("welcome.guestTitle")}</CardTitle>
-            <CardDescription>
-              {uninit ? t("welcome.uninitSub") : t("welcome.guestSub")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm text-muted-foreground leading-relaxed">
-              {uninit ? t("welcome.uninitHint") : t("welcome.guestHint")}
-            </p>
-            {uninit ? (
-              <div className="space-y-2">
-                <Button className="w-full" render={<a href={serverUrl("/registration")} />}>
-                  {t("common.register")}
-                </Button>
-                <div className="flex flex-wrap gap-4 pt-2 text-sm">
-                  <a className="text-primary hover:underline" href={serverUrl("/login")}>
-                    {t("welcome.uninitLoginLink")}
-                  </a>
-                  <a className="text-muted-foreground hover:underline" href={serverUrl("/recovery")}>
-                    {t("common.recovery")}
-                  </a>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <Button className="w-full" render={<a href={serverUrl("/login")} />}>
-                  {t("common.login")}
-                </Button>
-                <div className="flex flex-wrap gap-4 pt-2 text-sm">
-                  {bootstrap?.registration_enabled && (
-                    <a className="text-primary hover:underline" href={serverUrl("/registration")}>
-                      {t("common.register")}
-                    </a>
-                  )}
-                  <a className="text-muted-foreground hover:underline" href={serverUrl("/recovery")}>
-                    {t("common.recovery")}
-                  </a>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    );
+    return null;
   }
 
   const user = bootstrap.user;

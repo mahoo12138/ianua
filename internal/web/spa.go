@@ -30,6 +30,11 @@ func (s *Server) handleSPARoot(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	sess, user := s.currentSession(r)
+	if sess == nil || user == nil {
+		http.Redirect(w, r, s.Cfg.UIURL("/login"), http.StatusSeeOther)
+		return
+	}
 	s.serveSPAIndex(w, r)
 }
 

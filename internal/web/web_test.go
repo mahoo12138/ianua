@@ -263,9 +263,12 @@ func extractCSRF(t *testing.T, html string) string {
 func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	h := newWebHarness(t, false)
 
-	// Unauthenticated SPA routes: / and /welcome serve SPA HTML, while /settings and /admin redirect 303 to /login.
-	if idx := h.do(http.MethodGet, "/", nil, nil); idx.Code != http.StatusOK || !strings.Contains(idx.Body.String(), `<meta name="ianua-base" content="">`) {
-		t.Fatalf("GET / = %d", idx.Code)
+	// Unauthenticated SPA routes: /, /welcome, /settings and /admin redirect 303 to /login.
+	if idx := h.do(http.MethodGet, "/", nil, nil); idx.Code != http.StatusSeeOther || !strings.HasSuffix(idx.Header().Get("Location"), "/login") {
+		t.Fatalf("unauthenticated GET / = %d %q", idx.Code, idx.Header().Get("Location"))
+	}
+	if wlc := h.do(http.MethodGet, "/welcome", nil, nil); wlc.Code != http.StatusSeeOther || !strings.HasSuffix(wlc.Header().Get("Location"), "/login") {
+		t.Fatalf("unauthenticated GET /welcome = %d %q", wlc.Code, wlc.Header().Get("Location"))
 	}
 	if setRedir := h.do(http.MethodGet, "/settings", nil, nil); setRedir.Code != http.StatusSeeOther || !strings.Contains(setRedir.Header().Get("Location"), "/login?return_to=") {
 		t.Fatalf("unauthenticated GET /settings = %d %q", setRedir.Code, setRedir.Header().Get("Location"))
@@ -313,6 +316,9 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	}, nil)
 	if regResp.Code != http.StatusSeeOther || !strings.HasSuffix(regResp.Header().Get("Location"), "/welcome") {
 		t.Fatalf("registration redirect = %d %q", regResp.Code, regResp.Header().Get("Location"))
+	}
+	if idxAuth := h.do(http.MethodGet, "/", nil, nil); idxAuth.Code != http.StatusOK || !strings.Contains(idxAuth.Body.String(), `<meta name="ianua-base" content="">`) {
+		t.Fatalf("authenticated GET / = %d", idxAuth.Code)
 	}
 
 	// 2. Owner bootstrap & Admin JSON API checks
@@ -776,8 +782,18 @@ func (h *webHarness) UIOptionsCheck(t *testing.T) {
 		t.Fatalf("subpath /ui/login failed: %d", login.Code)
 	}
 
+	unauthSubRoot := httptest.NewRecorder()
+	handler.ServeHTTP(unauthSubRoot, httptest.NewRequest(http.MethodGet, "/ui/", nil))
+	if unauthSubRoot.Code != http.StatusSeeOther || !strings.HasSuffix(unauthSubRoot.Header().Get("Location"), "/ui/login") {
+		t.Fatalf("subpath unauthenticated /ui/ = %d %q", unauthSubRoot.Code, unauthSubRoot.Header().Get("Location"))
+	}
+
+	spaReq := httptest.NewRequest(http.MethodGet, "/ui/", nil)
+	if sc := h.cookies[SessionCookie]; sc != nil {
+		spaReq.AddCookie(sc)
+	}
 	spaRoot := httptest.NewRecorder()
-	handler.ServeHTTP(spaRoot, httptest.NewRequest(http.MethodGet, "/ui/", nil))
+	handler.ServeHTTP(spaRoot, spaReq)
 	if spaRoot.Code != http.StatusOK || !strings.Contains(spaRoot.Body.String(), `<meta name="ianua-base" content="/ui">`) || !strings.Contains(spaRoot.Body.String(), "/ui/app-assets/") {
 		t.Fatalf("subpath /ui/ SPA failed: %d\n%s", spaRoot.Code, spaRoot.Body.String())
 	}
@@ -2211,13 +2227,6 @@ func TestBrandingThemeImportExportAndStrictCSP(t *testing.T) {
 		t.Fatalf("CSP nonce meta missing or mismatched: csp=%q body=\n%s", csp, loginRR.Body.String())
 	}
 
-	spaRR := h.do(http.MethodGet, "/", nil, nil)
-	spaCSP := spaRR.Header().Get("Content-Security-Policy")
-	snm := nonceRe.FindStringSubmatch(spaRR.Body.String())
-	if len(snm) != 2 || !strings.Contains(spaCSP, "'nonce-"+snm[1]+"'") {
-		t.Fatalf("SPA CSP nonce mismatch: csp=%q", spaCSP)
-	}
-
 	// Register bootstrap admin
 	regRR := h.do(http.MethodGet, "/registration", nil, nil)
 	_ = h.do(http.MethodPost, "/registration", url.Values{
@@ -2227,6 +2236,12 @@ func TestBrandingThemeImportExportAndStrictCSP(t *testing.T) {
 		"password": {"StrongPass123"},
 		"altcha":   {"valid-pow"},
 	}, nil)
+	spaRR := h.do(http.MethodGet, "/", nil, nil)
+	spaCSP := spaRR.Header().Get("Content-Security-Policy")
+	snm := nonceRe.FindStringSubmatch(spaRR.Body.String())
+	if len(snm) != 2 || !strings.Contains(spaCSP, "'nonce-"+snm[1]+"'") {
+		t.Fatalf("SPA CSP nonce mismatch: csp=%q", spaCSP)
+	}
 	csrf := h.bootstrapCSRF(t)
 
 	// 2. Branding PATCH + /branding.css + logo upload/delete
