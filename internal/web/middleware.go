@@ -429,7 +429,7 @@ func (s *Server) handleBrandingCSS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hexColorRe.MatchString(b.PrimaryColor) {
-		_, _ = w.Write([]byte(":root{--ianua-brand-primary:" + b.PrimaryColor + ";}\n"))
+		_, _ = w.Write([]byte(":root{--ianua-brand-primary:" + b.PrimaryColor + ";--ianua-brand-primary-fg:#ffffff;}\n"))
 		return
 	}
 	_, _ = w.Write([]byte("/* default branding */\n"))
