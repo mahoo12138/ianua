@@ -21,6 +21,8 @@ export default {
     proxy: {
       "/api": "http://127.0.0.1:18099",
       "/avatars": "http://127.0.0.1:18099",
+      "/branding.css": "http://127.0.0.1:18099",
+      "/portal-assets": "http://127.0.0.1:18099",
       "/login": "http://127.0.0.1:18099",
       "/logout": "http://127.0.0.1:18099",
       "/registration": "http://127.0.0.1:18099",

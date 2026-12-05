@@ -39,6 +39,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    const siteName = bootstrap?.branding?.site_name || bootstrap?.site_name;
+    if (!siteName) return;
+    document.title = siteName.toLowerCase() === "ianua" ? "ianua" : `${siteName} · ianua`;
+  }, [bootstrap?.branding?.site_name, bootstrap?.site_name]);
+
   const setReauthOpen = useCallback((open: boolean) => {
     if (!open) {
       pendingRef.current = null;
