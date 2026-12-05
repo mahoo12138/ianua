@@ -213,13 +213,15 @@ export function ClientsPage() {
                   {items.map((c) => (
                     <TableRow key={c.client_id}>
                       <TableCell>
-                        <Link
-                          className="font-medium hover:underline"
-                          to={`/admin/clients/${c.client_id}`}
-                        >
-                          {c.client_name || c.client_id}
-                        </Link>
-                        <div className="text-xs text-muted-foreground">{c.scope}</div>
+                        <div className="space-y-1">
+                          <Link
+                            className="font-medium hover:underline"
+                            to={`/admin/clients/${c.client_id}`}
+                          >
+                            {c.client_name || c.client_id}
+                          </Link>
+                          <div className="text-xs text-muted-foreground">{c.scope}</div>
+                        </div>
                       </TableCell>
                       <TableCell className="font-mono text-xs">{c.client_id}</TableCell>
                       <TableCell className="max-w-xs truncate font-mono text-xs">

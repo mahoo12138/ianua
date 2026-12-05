@@ -1,4 +1,11 @@
-import { DownloadIcon, KeyRoundIcon, RefreshCwIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
+import {
+  DownloadIcon,
+  EditIcon,
+  KeyRoundIcon,
+  RefreshCwIcon,
+  RotateCwIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -18,10 +25,18 @@ import {
   CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogClose,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,18 +49,20 @@ export function SettingsPage() {
   const { t, translateError, formatTime } = useI18n();
 
   const [data, setData] = useState<AdminSettingsResponse | null>(null);
-  const [regEnabled, setRegEnabled] = useState(true);
-  const [verifyEnabled, setVerifyEnabled] = useState(false);
-  const [emailLoginEnabled, setEmailLoginEnabled] = useState(false);
+  const [savingSwitch, setSavingSwitch] = useState(false);
+
+  // Session lifecycle modal (number inputs)
+  const [sessionModalOpen, setSessionModalOpen] = useState(false);
   const [idleHours, setIdleHours] = useState("168");
   const [maxHours, setMaxHours] = useState("720");
+  const [savingSession, setSavingSession] = useState(false);
+
   const [keys, setKeys] = useState<OIDCKeyDTO[]>([]);
   const [rotatingKey, setRotatingKey] = useState(false);
   const [deletingKeyId, setDeletingKeyId] = useState("");
   const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState("");
-  const [saving, setSaving] = useState(false);
   const [reloading, setReloading] = useState(false);
 
   const loadSettings = useCallback(async () => {
@@ -53,11 +70,6 @@ export function SettingsPage() {
     try {
       const [res, keyRes] = await Promise.all([api.adminSettings(), api.adminOIDCKeys()]);
       setData(res);
-      setRegEnabled(res.registration_enabled);
-      setVerifyEnabled(res.email_verification_enabled);
-      setEmailLoginEnabled(res.email_login_enabled);
-      setIdleHours(String(res.session_idle_hours ?? 168));
-      setMaxHours(String(res.session_max_hours ?? 720));
       setKeys(keyRes.items ?? []);
       setErrMsg("");
     } catch (err) {
@@ -71,22 +83,25 @@ export function SettingsPage() {
     void loadSettings();
   }, [loadSettings]);
 
-  const handleSavePolicies = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
+  const handleTogglePolicy = async (
+    patch: Partial<
+      Pick<
+        AdminSettingsResponse,
+        "registration_enabled" | "email_verification_enabled" | "email_login_enabled"
+      >
+    >
+  ) => {
+    if (!data) return;
+    setSavingSwitch(true);
     try {
-      const parsedIdle = Number.parseInt(idleHours, 10) || 168;
-      const parsedMax = Number.parseInt(maxHours, 10) || 720;
       const res = await api.adminUpdateSettings({
-        registration_enabled: regEnabled,
-        email_verification_enabled: verifyEnabled,
-        email_login_enabled: emailLoginEnabled,
-        session_idle_hours: parsedIdle,
-        session_max_hours: parsedMax,
+        registration_enabled: patch.registration_enabled ?? data.registration_enabled,
+        email_verification_enabled:
+          patch.email_verification_enabled ?? data.email_verification_enabled,
+        email_login_enabled: patch.email_login_enabled ?? data.email_login_enabled,
+        session_idle_hours: data.session_idle_hours ?? 168,
+        session_max_hours: data.session_max_hours ?? 720,
       });
-      setIdleHours(String(res.session_idle_hours));
-      setMaxHours(String(res.session_max_hours));
-      setEmailLoginEnabled(res.email_login_enabled);
       setData((prev) =>
         prev
           ? {
@@ -103,7 +118,46 @@ export function SettingsPage() {
     } catch (err) {
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
-      setSaving(false);
+      setSavingSwitch(false);
+    }
+  };
+
+  const openSessionModal = () => {
+    if (!data) return;
+    setIdleHours(String(data.session_idle_hours ?? 168));
+    setMaxHours(String(data.session_max_hours ?? 720));
+    setSessionModalOpen(true);
+  };
+
+  const handleSaveSessionPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!data) return;
+    setSavingSession(true);
+    try {
+      const parsedIdle = Number.parseInt(idleHours, 10) || 168;
+      const parsedMax = Number.parseInt(maxHours, 10) || 720;
+      const res = await api.adminUpdateSettings({
+        registration_enabled: data.registration_enabled,
+        email_verification_enabled: data.email_verification_enabled,
+        email_login_enabled: data.email_login_enabled,
+        session_idle_hours: parsedIdle,
+        session_max_hours: parsedMax,
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              session_idle_hours: res.session_idle_hours,
+              session_max_hours: res.session_max_hours,
+            }
+          : prev
+      );
+      setSessionModalOpen(false);
+      toastManager.add({ title: t("admin.policySavedMsg"), type: "success" });
+    } catch (err) {
+      toastManager.add({ title: translateError(err), type: "error" });
+    } finally {
+      setSavingSession(false);
     }
   };
 
@@ -206,88 +260,70 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle className="text-base">{t("admin.policySection")}</CardTitle>
         </CardHeader>
-        <form onSubmit={handleSavePolicies}>
-          <CardContent className="space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1">
-                <Label className="text-sm font-medium" htmlFor="policy-reg">
-                  {t("admin.policyRegLabel")}
-                </Label>
-                <p className="text-xs text-muted-foreground">{t("admin.policyRegDesc")}</p>
-              </div>
-              <Switch
-                checked={regEnabled}
-                id="policy-reg"
-                onCheckedChange={(v) => setRegEnabled(Boolean(v))}
-              />
+        <CardContent className="space-y-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <Label className="text-sm font-medium" htmlFor="policy-reg">
+                {t("admin.policyRegLabel")}
+              </Label>
+              <p className="text-xs text-muted-foreground">{t("admin.policyRegDesc")}</p>
             </div>
+            <Switch
+              checked={data.registration_enabled}
+              disabled={savingSwitch}
+              id="policy-reg"
+              onCheckedChange={(v) => void handleTogglePolicy({ registration_enabled: Boolean(v) })}
+            />
+          </div>
 
-            <div className="flex items-start justify-between gap-4 border-t pt-5">
-              <div className="space-y-1">
-                <Label className="text-sm font-medium" htmlFor="policy-verify">
-                  {t("admin.policyVerifyLabel")}
-                </Label>
-                <p className="text-xs text-muted-foreground">{t("admin.policyVerifyDesc")}</p>
-              </div>
-              <Switch
-                checked={verifyEnabled}
-                id="policy-verify"
-                onCheckedChange={(v) => setVerifyEnabled(Boolean(v))}
-              />
+          <div className="flex items-start justify-between gap-4 border-t pt-5">
+            <div className="space-y-1">
+              <Label className="text-sm font-medium" htmlFor="policy-verify">
+                {t("admin.policyVerifyLabel")}
+              </Label>
+              <p className="text-xs text-muted-foreground">{t("admin.policyVerifyDesc")}</p>
             </div>
+            <Switch
+              checked={data.email_verification_enabled}
+              disabled={savingSwitch}
+              id="policy-verify"
+              onCheckedChange={(v) =>
+                void handleTogglePolicy({ email_verification_enabled: Boolean(v) })
+              }
+            />
+          </div>
 
-            <div className="flex items-start justify-between gap-4 border-t pt-5">
-              <div className="space-y-1">
-                <Label className="text-sm font-medium" htmlFor="policy-email-login">
-                  {t("admin.policyEmailLoginLabel")}
-                </Label>
-                <p className="text-xs text-muted-foreground">{t("admin.policyEmailLoginDesc")}</p>
-              </div>
-              <Switch
-                checked={emailLoginEnabled}
-                id="policy-email-login"
-                onCheckedChange={(v) => setEmailLoginEnabled(Boolean(v))}
-              />
+          <div className="flex items-start justify-between gap-4 border-t pt-5">
+            <div className="space-y-1">
+              <Label className="text-sm font-medium" htmlFor="policy-email-login">
+                {t("admin.policyEmailLoginLabel")}
+              </Label>
+              <p className="text-xs text-muted-foreground">{t("admin.policyEmailLoginDesc")}</p>
             </div>
+            <Switch
+              checked={data.email_login_enabled}
+              disabled={savingSwitch}
+              id="policy-email-login"
+              onCheckedChange={(v) => void handleTogglePolicy({ email_login_enabled: Boolean(v) })}
+            />
+          </div>
 
-            <div className="space-y-4 border-t pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-5">
+            <div className="space-y-1">
               <div className="text-sm font-medium">{t("admin.sessionPolicyTitle")}</div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="policy-idle">{t("admin.sessionIdleLabel")}</Label>
-                  <Input
-                    id="policy-idle"
-                    max={8760}
-                    min={1}
-                    onChange={(e) => setIdleHours(e.target.value)}
-                    required
-                    type="number"
-                    value={idleHours}
-                  />
-                  <p className="text-xs text-muted-foreground">{t("admin.sessionIdleDesc")}</p>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="policy-max">{t("admin.sessionMaxLabel")}</Label>
-                  <Input
-                    id="policy-max"
-                    max={8760}
-                    min={1}
-                    onChange={(e) => setMaxHours(e.target.value)}
-                    required
-                    type="number"
-                    value={maxHours}
-                  />
-                  <p className="text-xs text-muted-foreground">{t("admin.sessionMaxDesc")}</p>
-                </div>
-              </div>
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {t("admin.sessionPolicySummary", {
+                  idle: data.session_idle_hours ?? 168,
+                  max: data.session_max_hours ?? 720,
+                })}
+              </p>
             </div>
-          </CardContent>
-          <CardFooter>
-            <Button loading={saving} type="submit">
-              {t("common.save")}
+            <Button onClick={openSessionModal} size="sm" variant="outline">
+              <EditIcon />
+              {t("common.edit")}
             </Button>
-          </CardFooter>
-        </form>
+          </div>
+        </CardContent>
       </Card>
 
       <Card>
@@ -423,6 +459,54 @@ export function SettingsPage() {
           </CardAction>
         </CardHeader>
       </Card>
+
+      {/* Session Lifecycle Modal (numeric inputs) */}
+      <Dialog onOpenChange={setSessionModalOpen} open={sessionModalOpen}>
+        <DialogPopup>
+          <form className="contents" onSubmit={handleSaveSessionPolicy}>
+            <DialogHeader>
+              <DialogTitle>{t("admin.sessionPolicyEditTitle")}</DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="space-y-4">
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="policy-idle">{t("admin.sessionIdleLabel")}</Label>
+                  <Input
+                    autoFocus
+                    id="policy-idle"
+                    max={8760}
+                    min={1}
+                    onChange={(e) => setIdleHours(e.target.value)}
+                    required
+                    type="number"
+                    value={idleHours}
+                  />
+                  <p className="text-xs text-muted-foreground">{t("admin.sessionIdleDesc")}</p>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="policy-max">{t("admin.sessionMaxLabel")}</Label>
+                  <Input
+                    id="policy-max"
+                    max={8760}
+                    min={1}
+                    onChange={(e) => setMaxHours(e.target.value)}
+                    required
+                    type="number"
+                    value={maxHours}
+                  />
+                  <p className="text-xs text-muted-foreground">{t("admin.sessionMaxDesc")}</p>
+                </div>
+              </div>
+            </DialogPanel>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>{t("common.cancel")}</DialogClose>
+              <Button loading={savingSession} type="submit">
+                {t("common.save")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

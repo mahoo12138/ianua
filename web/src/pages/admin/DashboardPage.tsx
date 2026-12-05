@@ -50,12 +50,16 @@ export function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-32 w-full rounded-2xl" />
+      <div className="space-y-6">
+        <Skeleton className="h-8 w-28 rounded-lg" />
         <div className="grid gap-4 sm:grid-cols-3">
           <Skeleton className="h-28 rounded-2xl" />
           <Skeleton className="h-28 rounded-2xl" />
           <Skeleton className="h-28 rounded-2xl" />
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Skeleton className="h-48 rounded-2xl" />
+          <Skeleton className="h-48 rounded-2xl" />
         </div>
       </div>
     );
@@ -69,49 +73,9 @@ export function DashboardPage() {
     );
   }
 
-  const claimModeText =
-    data.owner.claim_mode === "bootstrap"
-      ? t("admin.ownerModeBootstrap")
-      : data.owner.claim_mode === "adopt"
-        ? t("admin.ownerModeAdopt")
-        : data.owner.claim_mode === "manual"
-          ? t("admin.ownerModeManual")
-          : "—";
-
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight">{t("admin.dashboardTitle")}</h1>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <span>{t("admin.ownerSection")}</span>
-            {data.is_owner && <Badge>{t("admin.ownerCurrentBadge")}</Badge>}
-          </CardTitle>
-          <CardDescription>{t("admin.ownerHint")}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[140px_1fr]">
-            <dt className="text-muted-foreground">{t("admin.ownerAccount")}</dt>
-            <dd>
-              {data.owner.id ? (
-                <Link
-                  className="font-medium text-primary hover:underline"
-                  to={`/admin/identities/${data.owner.id}`}
-                >
-                  {data.owner.email || data.owner.id}
-                </Link>
-              ) : (
-                <Badge variant="error">{t("admin.ownerUnset")}</Badge>
-              )}
-            </dd>
-            <dt className="text-muted-foreground">{t("admin.ownerMode")}</dt>
-            <dd>{claimModeText}</dd>
-            <dt className="text-muted-foreground">{t("admin.ownerClaimedAt")}</dt>
-            <dd className="tabular-nums">{formatTime(data.owner.claimed_at)}</dd>
-          </dl>
-        </CardContent>
-      </Card>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
@@ -171,15 +135,17 @@ export function DashboardPage() {
                   {data.recent_users.map((u) => (
                     <TableRow key={u.id}>
                       <TableCell>
-                        <Link
-                          className="font-medium hover:underline"
-                          to={`/admin/identities/${u.id}`}
-                        >
-                          {u.email}
-                        </Link>
-                        {u.name && (
-                          <div className="text-xs text-muted-foreground">{u.name}</div>
-                        )}
+                        <div className="space-y-1">
+                          <Link
+                            className="font-medium hover:underline"
+                            to={`/admin/identities/${u.id}`}
+                          >
+                            {u.email}
+                          </Link>
+                          {u.name && (
+                            <div className="text-xs text-muted-foreground">{u.name}</div>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <Badge variant={u.state === "active" ? "success" : "error"}>
@@ -223,8 +189,12 @@ export function DashboardPage() {
                   {data.recent_mail.map((m) => (
                     <TableRow key={m.id}>
                       <TableCell>
-                        <div className="font-medium">{m.recipient}</div>
-                        <div className="text-xs text-muted-foreground">{m.subject || m.template_type}</div>
+                        <div className="space-y-1">
+                          <div className="font-medium">{m.recipient}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {m.subject || m.template_type}
+                          </div>
+                        </div>
                       </TableCell>
                       <TableCell>
                         <Badge variant={m.status === "sent" ? "success" : "error"}>

@@ -153,7 +153,7 @@ export function InvitationsPage() {
             {t("admin.invitationsCreateBtn")}
           </DialogTrigger>
           <DialogPopup>
-            <form onSubmit={handleCreate}>
+            <form className="contents" onSubmit={handleCreate}>
               <DialogHeader>
                 <DialogTitle>{t("admin.invitationsCreateTitle")}</DialogTitle>
               </DialogHeader>
@@ -289,12 +289,14 @@ export function InvitationsPage() {
                     return (
                       <TableRow key={inv.id}>
                         <TableCell>
-                          <div className="font-medium text-sm">{inv.note || "—"}</div>
-                          {inv.email && (
-                            <div className="font-mono text-xs text-muted-foreground">
-                              {inv.email}
-                            </div>
-                          )}
+                          <div className="space-y-1">
+                            <div className="font-medium text-sm">{inv.note || "—"}</div>
+                            {inv.email && (
+                              <div className="font-mono text-xs text-muted-foreground">
+                                {inv.email}
+                              </div>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Badge size="sm" variant={statusBadge.variant}>

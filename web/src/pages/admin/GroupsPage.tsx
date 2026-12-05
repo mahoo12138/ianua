@@ -129,7 +129,7 @@ export function GroupsPage() {
             {t("admin.groupsCreateBtn")}
           </DialogTrigger>
           <DialogPopup>
-            <form onSubmit={handleCreate}>
+            <form className="contents" onSubmit={handleCreate}>
               <DialogHeader>
                 <DialogTitle>{t("admin.groupsCreateTitle")}</DialogTitle>
               </DialogHeader>
@@ -197,10 +197,12 @@ export function GroupsPage() {
                 {items.map((g) => (
                   <TableRow key={g.id}>
                     <TableCell>
-                      <div className="font-medium">{g.name}</div>
-                      {g.description && (
-                        <div className="text-xs text-muted-foreground">{g.description}</div>
-                      )}
+                      <div className="space-y-1">
+                        <div className="font-medium">{g.name}</div>
+                        {g.description && (
+                          <div className="text-xs text-muted-foreground">{g.description}</div>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Badge size="sm" variant="secondary">
@@ -272,7 +274,7 @@ export function GroupsPage() {
 
       <Dialog onOpenChange={(open) => !open && setEditGroup(null)} open={Boolean(editGroup)}>
         <DialogPopup>
-          <form onSubmit={handleEdit}>
+          <form className="contents" onSubmit={handleEdit}>
             <DialogHeader>
               <DialogTitle>{t("admin.groupsEditTitle")}</DialogTitle>
             </DialogHeader>

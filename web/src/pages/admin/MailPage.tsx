@@ -92,9 +92,9 @@ export function MailPage() {
 
       <form className="flex flex-wrap items-center gap-2" onSubmit={handleSearch}>
         <div className="relative min-w-[220px] flex-1">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            className="pl-9"
+            className="pl-6"
             onChange={(e) => setQueryInput(e.target.value)}
             placeholder={t("admin.mailSearchPlaceholder")}
             value={queryInput}
@@ -172,9 +172,11 @@ export function MailPage() {
                   <TableRow key={m.id}>
                     <TableCell className="font-medium">{m.recipient}</TableCell>
                     <TableCell>
-                      <div>{m.subject}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {purposeLabel(m.template_type)}
+                      <div className="space-y-1">
+                        <div>{m.subject}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {purposeLabel(m.template_type)}
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell>

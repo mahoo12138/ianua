@@ -73,9 +73,9 @@ export function AuditPage() {
 
       <form className="flex flex-wrap items-center gap-2" onSubmit={handleSearch}>
         <div className="relative min-w-52 flex-1">
-          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            className="pl-9"
+            className="pl-6"
             onChange={(e) => setQ(e.target.value)}
             placeholder={t("admin.auditSearchPlaceholder")}
             value={q}
@@ -134,9 +134,11 @@ export function AuditPage() {
                 {items.map((item) => (
                   <TableRow key={item.id}>
                     <TableCell>
-                      <div className="font-medium">{actionLabel(item.action)}</div>
-                      <div className="font-mono text-[11px] text-muted-foreground">
-                        {item.action}
+                      <div className="space-y-1">
+                        <div className="font-medium">{actionLabel(item.action)}</div>
+                        <div className="font-mono text-xs text-muted-foreground">
+                          {item.action}
+                        </div>
                       </div>
                     </TableCell>
                     <TableCell>

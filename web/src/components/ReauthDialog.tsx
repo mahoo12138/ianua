@@ -96,7 +96,7 @@ export function ReauthDialog() {
   return (
     <Dialog onOpenChange={setReauthOpen} open={reauthOpen}>
       <DialogPopup>
-        <form onSubmit={handleSubmit}>
+        <form className="contents" onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>{t("reauth.title")}</DialogTitle>
             <DialogDescription>{t("reauth.desc")}</DialogDescription>

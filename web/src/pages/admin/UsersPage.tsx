@@ -113,7 +113,7 @@ export function UsersPage() {
             {t("admin.usersCreateBtn")}
           </DialogTrigger>
           <DialogPopup>
-            <form onSubmit={handleCreate}>
+            <form className="contents" onSubmit={handleCreate}>
               <DialogHeader>
                 <DialogTitle>{t("admin.usersCreateTitle")}</DialogTitle>
               </DialogHeader>
@@ -229,7 +229,7 @@ export function UsersPage() {
                             name={u.name}
                             picture={u.picture}
                           />
-                          <div>
+                          <div className="space-y-1">
                             <Link
                               className="font-medium hover:underline"
                               to={`/admin/identities/${u.id}`}

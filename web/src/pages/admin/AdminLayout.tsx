@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
+import { BrandMark } from "@/components/BrandMark";
 import { LocaleThemeToggle } from "@/components/LocaleThemeToggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -24,7 +25,6 @@ import { useAuth } from "@/lib/auth";
 import { serverUrl } from "@/lib/base";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { BrandMark } from "@/pages/account/AccountLayout";
 
 export function AdminLayout() {
   const { bootstrap, loading } = useAuth();
@@ -81,22 +81,42 @@ export function AdminLayout() {
   const isActive = (to: string, exact: boolean) =>
     exact ? location.pathname === to || location.pathname === to + "/" : location.pathname.startsWith(to);
 
-  const siteName = bootstrap.branding?.site_name || bootstrap.site_name;
+  const siteName = bootstrap.branding?.site_name || bootstrap.site_name || "Mahoo ID";
   const logoUrl = bootstrap.branding?.logo_url || "";
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-6">
-        <Link className="flex items-center gap-2.5 px-2 py-1" onClick={() => setMobileOpen(false)} to="/admin">
+    <div className="flex h-full flex-col p-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto">
+        <Link
+          className="flex items-center gap-3 rounded-xl px-2 py-1.5 transition-colors hover:bg-accent/50"
+          onClick={() => setMobileOpen(false)}
+          title={`${siteName} · ianua · Self-hosted Identity Provider`}
+          to="/admin"
+        >
           {logoUrl ? (
-            <img alt="" className="size-6 rounded object-contain" src={logoUrl} />
+            <img
+              alt=""
+              className="size-8 shrink-0 rounded-lg border bg-background object-contain p-0.5"
+              src={logoUrl}
+            />
           ) : (
-            <BrandMark />
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <BrandMark className="size-5 text-current" />
+            </span>
           )}
-          <span className="font-semibold tracking-tight">{siteName}</span>
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
-            ADMIN
-          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate font-semibold text-sm leading-tight tracking-tight text-foreground">
+                {siteName}
+              </span>
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-muted-foreground">
+                ADMIN
+              </span>
+            </div>
+            <div className="mt-0.5 truncate text-[11px] leading-tight text-muted-foreground">
+              ianua
+            </div>
+          </div>
         </Link>
 
         <nav className="space-y-1">
@@ -123,18 +143,23 @@ export function AdminLayout() {
         </nav>
       </div>
 
-      <div className="space-y-3 border-t pt-4">
-        <div className="truncate px-2 text-xs text-muted-foreground">{bootstrap.user.email}</div>
-        <div className="flex items-center justify-between gap-2 px-1">
-          <Button
-            render={<Link onClick={() => setMobileOpen(false)} to="/" />}
-            size="sm"
-            variant="ghost"
+      <div className="mt-4 space-y-2 border-t pt-3">
+        <Link
+          className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+          onClick={() => setMobileOpen(false)}
+          to="/"
+        >
+          <ArrowLeftIcon className="size-4 shrink-0" />
+          <span>{t("nav.backToAccount")}</span>
+        </Link>
+        <div className="flex items-center justify-between gap-2 px-3 py-1">
+          <span
+            className="truncate text-xs text-muted-foreground"
+            title={bootstrap.user.email}
           >
-            <ArrowLeftIcon />
-            {t("nav.backToAccount")}
-          </Button>
-          <LocaleThemeToggle />
+            {bootstrap.user.email}
+          </span>
+          <LocaleThemeToggle compact />
         </div>
       </div>
     </div>
@@ -152,7 +177,17 @@ export function AdminLayout() {
             <Button onClick={() => setMobileOpen(true)} size="icon-sm" variant="ghost">
               <MenuIcon />
             </Button>
-            <span className="font-semibold text-sm">{bootstrap.site_name} ADMIN</span>
+            {logoUrl ? (
+              <img alt="" className="size-6 rounded object-contain" src={logoUrl} />
+            ) : (
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground">
+                <BrandMark className="size-3.5 text-current" />
+              </span>
+            )}
+            <span className="font-semibold text-sm tracking-tight">{siteName}</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-muted-foreground">
+              ADMIN
+            </span>
           </div>
           <LocaleThemeToggle />
         </header>

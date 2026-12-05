@@ -236,14 +236,21 @@ export function UserDetailPage() {
     }
   };
 
-  const handleSaveGroups = async () => {
+  const handleToggleGroup = async (groupId: string, on: boolean) => {
+    const next = on
+      ? selectedGroupIDs.includes(groupId)
+        ? selectedGroupIDs
+        : [...selectedGroupIDs, groupId]
+      : selectedGroupIDs.filter((x) => x !== groupId);
+    setSelectedGroupIDs(next);
     setSavingGroups(true);
     try {
-      await api.adminSetUserGroups(id, selectedGroupIDs);
+      await api.adminSetUserGroups(id, next);
       toastManager.add({ title: t("admin.userGroupsSavedMsg"), type: "success" });
       await loadDetail();
     } catch (err) {
       toastManager.add({ title: translateError(err), type: "error" });
+      await loadDetail();
     } finally {
       setSavingGroups(false);
     }
@@ -293,7 +300,7 @@ export function UserDetailPage() {
               {t("admin.userEditProfile")}
             </DialogTrigger>
             <DialogPopup>
-              <form onSubmit={handleSaveProfile}>
+              <form className="contents" onSubmit={handleSaveProfile}>
                 <DialogHeader>
                   <DialogTitle>{t("admin.userEditProfile")}</DialogTitle>
                 </DialogHeader>
@@ -446,7 +453,7 @@ export function UserDetailPage() {
                   {t("admin.userResetPassword")}
                 </DialogTrigger>
                 <DialogPopup>
-                  <form onSubmit={handleResetPassword}>
+                  <form className="contents" onSubmit={handleResetPassword}>
                     <DialogHeader>
                       <DialogTitle>{t("admin.userResetPassword")}</DialogTitle>
                     </DialogHeader>
@@ -553,37 +560,24 @@ export function UserDetailPage() {
           <div className="space-y-3 border-t pt-4">
             <Label>{t("admin.userGroupsLabel")}</Label>
             {detail.all_groups.length > 0 ? (
-              <>
-                <div className="flex flex-wrap gap-3">
-                  {detail.all_groups.map((g) => {
-                    const checked = selectedGroupIDs.includes(g.id);
-                    return (
-                      <label
-                        key={g.id}
-                        className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm"
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(v) => {
-                            const on = Boolean(v);
-                            setSelectedGroupIDs((prev) =>
-                              on
-                                ? prev.includes(g.id)
-                                  ? prev
-                                  : [...prev, g.id]
-                                : prev.filter((x) => x !== g.id)
-                            );
-                          }}
-                        />
-                        <span>{g.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-                <Button loading={savingGroups} onClick={handleSaveGroups} size="sm" variant="outline">
-                  {t("admin.userGroupsSaveBtn")}
-                </Button>
-              </>
+              <div className="flex flex-wrap gap-3">
+                {detail.all_groups.map((g) => {
+                  const checked = selectedGroupIDs.includes(g.id);
+                  return (
+                    <label
+                      key={g.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm"
+                    >
+                      <Checkbox
+                        checked={checked}
+                        disabled={savingGroups}
+                        onCheckedChange={(v) => void handleToggleGroup(g.id, Boolean(v))}
+                      />
+                      <span>{g.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
             ) : (
               <p className="text-xs text-muted-foreground">{t("admin.userGroupsEmpty")}</p>
             )}

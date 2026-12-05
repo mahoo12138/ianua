@@ -1,6 +1,7 @@
 import {
   ActivityIcon,
   AppWindowIcon,
+  EditIcon,
   FingerprintIcon,
   KeyRoundIcon,
   LaptopIcon,
@@ -120,24 +121,28 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState("");
 
-  // Profile state
+  // Profile modal state
+  const [profileOpen, setProfileOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
-  // Verified email change state
+  // Verified email change modal state
+  const [emailChangeOpen, setEmailChangeOpen] = useState(false);
   const [newEmailInput, setNewEmailInput] = useState("");
   const [emailChangeCode, setEmailChangeCode] = useState("");
   const [emailChangeBusy, setEmailChangeBusy] = useState(false);
 
-  // Password state
+  // Password modal state
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
 
-  // MFA state
+  // MFA modal state
+  const [totpModalOpen, setTotpModalOpen] = useState(false);
   const [totpCode, setTotpCode] = useState("");
   const [mfaBusy, setMfaBusy] = useState(false);
   const [newRecoveryCodes, setNewRecoveryCodes] = useState<string[] | null>(null);
@@ -245,12 +250,32 @@ export function SettingsPage() {
 
   const verifyRequired = bootstrap?.email_verification_enabled ?? false;
 
+  const openProfileModal = () => {
+    if (!me) return;
+    setEmail(me.user.email);
+    setName(me.user.name);
+    setProfileOpen(true);
+  };
+
+  const openEmailChangeModal = () => {
+    setNewEmailInput("");
+    setEmailChangeCode("");
+    setEmailChangeOpen(true);
+  };
+
+  const openPasswordModal = () => {
+    setCurrentPassword("");
+    setNewPassword("");
+    setPasswordOpen(true);
+  };
+
   const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
     try {
       const targetEmail = verifyRequired && me ? me.user.email : email;
       const res = await api.updateProfile(targetEmail, name);
+      setProfileOpen(false);
       toastManager.add({
         title: res.needs_verification ? t("settings.profileUpdatedVerify") : t("settings.profileUpdated"),
         type: "success",
@@ -299,6 +324,7 @@ export function SettingsPage() {
     try {
       await api.confirmEmailChange(me.pending_email, emailChangeCode);
       setEmailChangeCode("");
+      setEmailChangeOpen(false);
       toastManager.add({ title: t("settings.emailChangeSuccessMsg"), type: "success" });
       await Promise.all([loadMe(), refresh()]);
     } catch (err) {
@@ -313,6 +339,7 @@ export function SettingsPage() {
     try {
       await api.cancelEmailChange();
       setEmailChangeCode("");
+      setEmailChangeOpen(false);
       toastManager.add({ title: t("settings.emailChangeCanceledMsg"), type: "success" });
       await loadMe();
     } catch (err) {
@@ -358,12 +385,14 @@ export function SettingsPage() {
       await api.changePassword(currentPassword, newPassword);
       setCurrentPassword("");
       setNewPassword("");
+      setPasswordOpen(false);
       toastManager.add({ title: t("settings.passwordUpdated"), type: "success" });
       await Promise.all([loadMe(), refresh()]);
     } catch (err) {
       if (err instanceof ApiError && err.code === "reauth_required") {
+        setPasswordOpen(false);
         requireReauth(() => {
-          void loadMe();
+          void loadMe().then(() => setPasswordOpen(true));
         });
       } else {
         toastManager.add({ title: translateError(err), type: "error" });
@@ -379,6 +408,8 @@ export function SettingsPage() {
       try {
         await api.beginTOTP();
         await loadMe();
+        setTotpCode("");
+        setTotpModalOpen(true);
       } catch (err) {
         if (err instanceof ApiError && err.code === "reauth_required") {
           requireReauth(() => void handleBeginTOTP());
@@ -398,12 +429,14 @@ export function SettingsPage() {
       try {
         const res = await api.confirmTOTP(totpCode);
         setTotpCode("");
+        setTotpModalOpen(false);
         setNewRecoveryCodes(res.recovery_codes);
         toastManager.add({ title: t("settings.totpEnabledMsg"), type: "success" });
         await loadMe();
       } catch (err) {
         if (err instanceof ApiError && err.code === "reauth_required") {
-          requireReauth(() => void loadMe());
+          setTotpModalOpen(false);
+          requireReauth(() => void loadMe().then(() => setTotpModalOpen(true)));
         } else {
           toastManager.add({ title: translateError(err), type: "error" });
         }
@@ -658,7 +691,16 @@ export function SettingsPage() {
 
         <TabsPanel className="space-y-4 pt-4" value="profile">
           <Card>
-            <CardContent className="space-y-6 pt-6">
+            <CardHeader>
+              <CardTitle className="text-base">{t("settings.tabProfile")}</CardTitle>
+              <CardAction>
+                <Button onClick={openProfileModal} size="sm" variant="outline">
+                  <EditIcon />
+                  {t("settings.editProfileBtn")}
+                </Button>
+              </CardAction>
+            </CardHeader>
+            <CardContent className="space-y-6">
               {me.avatar_upload_enabled && (
                 <div className="flex flex-wrap items-center gap-4 border-b pb-6">
                   <UserAvatar
@@ -701,34 +743,17 @@ export function SettingsPage() {
                 </div>
               )}
 
-              <form className="space-y-4" onSubmit={handleProfileSave}>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="me-email">{t("settings.emailLabel")}</Label>
-                  <Input
-                    autoComplete="email"
-                    disabled={verifyRequired}
-                    id="me-email"
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    type="email"
-                    value={email}
-                  />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="me-name">{t("settings.nameLabel")}</Label>
-                  <Input
-                    id="me-name"
-                    maxLength={64}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={t("settings.namePlaceholder")}
-                    type="text"
-                    value={name}
-                  />
-                </div>
-                <Button loading={savingProfile} type="submit">
-                  {savingProfile ? t("common.saving") : t("settings.saveProfile")}
-                </Button>
-              </form>
+              <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[120px_1fr]">
+                <dt className="text-muted-foreground">{t("settings.emailLabel")}</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  <span>{me.user.email}</span>
+                  <Badge variant={me.user.email_verified ? "success" : "warning"}>
+                    {me.user.email_verified ? t("common.verified") : t("common.unverified")}
+                  </Badge>
+                </dd>
+                <dt className="text-muted-foreground">{t("settings.nameLabel")}</dt>
+                <dd>{me.user.name || "—"}</dd>
+              </dl>
             </CardContent>
           </Card>
 
@@ -737,110 +762,75 @@ export function SettingsPage() {
               <CardHeader>
                 <CardTitle className="text-base">{t("settings.emailChangeTitle")}</CardTitle>
                 <CardDescription>{t("settings.emailChangeDesc")}</CardDescription>
+                <CardAction>
+                  {me.pending_email ? (
+                    <Button onClick={() => setEmailChangeOpen(true)} size="sm">
+                      {t("settings.emailChangeVerifyBtn")}
+                    </Button>
+                  ) : (
+                    <Button onClick={openEmailChangeModal} size="sm" variant="outline">
+                      {t("settings.emailChangeBtn")}
+                    </Button>
+                  )}
+                </CardAction>
               </CardHeader>
-              <CardContent className="space-y-4">
-                {me.pending_email ? (
-                  <>
-                    <Alert variant="info">
-                      <AlertDescription>
-                        {t("settings.emailChangePendingNotice", { email: me.pending_email })}
-                      </AlertDescription>
-                    </Alert>
-                    <form className="space-y-4" onSubmit={handleConfirmEmailChange}>
-                      <div className="flex flex-col gap-2">
-                        <Label htmlFor="ec-code">{t("settings.emailChangeCodeLabel")}</Label>
-                        <Input
-                          autoComplete="one-time-code"
-                          id="ec-code"
-                          inputMode="numeric"
-                          onChange={(e) => setEmailChangeCode(e.target.value)}
-                          placeholder={t("settings.totpCodePlaceholder")}
-                          required
-                          value={emailChangeCode}
-                        />
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Button loading={emailChangeBusy} type="submit">
-                          {t("settings.emailChangeConfirmBtn")}
-                        </Button>
-                        <Button
-                          disabled={emailChangeBusy}
-                          onClick={handleResendEmailChange}
-                          type="button"
-                          variant="outline"
-                        >
-                          <RefreshCwIcon className="size-4" />
-                          {t("settings.emailChangeSendBtn")}
-                        </Button>
-                        <Button
-                          disabled={emailChangeBusy}
-                          onClick={handleCancelEmailChange}
-                          type="button"
-                          variant="ghost"
-                        >
-                          {t("settings.emailChangeCancelBtn")}
-                        </Button>
-                      </div>
-                    </form>
-                  </>
-                ) : (
-                  <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={handleRequestEmailChange}>
-                    <div className="flex flex-1 flex-col gap-2">
-                      <Label htmlFor="ec-new">{t("settings.emailChangeNewLabel")}</Label>
-                      <Input
-                        autoComplete="email"
-                        id="ec-new"
-                        onChange={(e) => setNewEmailInput(e.target.value)}
-                        placeholder="new@example.com"
-                        required
-                        type="email"
-                        value={newEmailInput}
-                      />
-                    </div>
-                    <Button loading={emailChangeBusy} type="submit" variant="outline">
+              {me.pending_email && (
+                <CardContent className="space-y-3">
+                  <Alert variant="info">
+                    <AlertDescription>
+                      {t("settings.emailChangePendingNotice", { email: me.pending_email })}
+                    </AlertDescription>
+                  </Alert>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      disabled={emailChangeBusy}
+                      onClick={handleResendEmailChange}
+                      size="sm"
+                      variant="outline"
+                    >
+                      <RefreshCwIcon className="size-4" />
                       {t("settings.emailChangeSendBtn")}
                     </Button>
-                  </form>
-                )}
-              </CardContent>
+                    <Button
+                      disabled={emailChangeBusy}
+                      onClick={handleCancelEmailChange}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      {t("settings.emailChangeCancelBtn")}
+                    </Button>
+                  </div>
+                </CardContent>
+              )}
             </Card>
           )}
         </TabsPanel>
 
         <TabsPanel className="pt-4" value="password">
           <Card>
-            <CardContent className="pt-6">
-              <form className="space-y-4" onSubmit={handlePasswordChange}>
-                {me.user.has_password && (
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="cur-pw">{t("settings.currentPassword")}</Label>
-                    <Input
-                      autoComplete="current-password"
-                      id="cur-pw"
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      required
-                      type="password"
-                      value={currentPassword}
-                    />
-                  </div>
-                )}
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="new-pw">{t("settings.newPassword")}</Label>
-                  <Input
-                    autoComplete="new-password"
-                    id="new-pw"
-                    minLength={8}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    required
-                    type="password"
-                    value={newPassword}
-                  />
-                  <p className="text-xs text-muted-foreground">{t("settings.passwordHint")}</p>
-                </div>
-                <Button loading={savingPassword} type="submit">
-                  {savingPassword ? t("common.saving") : t("settings.updatePassword")}
+            <CardHeader>
+              <CardTitle className="text-base">{t("settings.passwordTitle")}</CardTitle>
+              <CardDescription>{t("settings.passwordHint")}</CardDescription>
+              <CardAction>
+                <Button onClick={openPasswordModal} size="sm" variant="outline">
+                  <EditIcon />
+                  {me.user.has_password
+                    ? t("settings.passwordChangeBtn")
+                    : t("settings.passwordSetBtn")}
                 </Button>
-              </form>
+              </CardAction>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[120px_1fr]">
+                <dt className="text-muted-foreground">{t("settings.passwordStatusLabel")}</dt>
+                <dd>
+                  <Badge variant={me.user.has_password ? "success" : "secondary"}>
+                    {me.user.has_password
+                      ? t("settings.passwordSetBadge")
+                      : t("settings.passwordUnsetBadge")}
+                  </Badge>
+                </dd>
+              </dl>
             </CardContent>
           </Card>
         </TabsPanel>
@@ -888,13 +878,15 @@ export function SettingsPage() {
             <CardHeader>
               <CardTitle className="flex items-center justify-between gap-2 text-base">
                 <span>{t("settings.totpTitle")}</span>
-                {me.totp.enabled && (
+                {me.totp.enabled ? (
                   <Badge variant="success">
                     {t("settings.totpEnabledBadge", { count: me.totp.recovery_codes_left })}
                   </Badge>
-                )}
+                ) : me.totp.pending ? (
+                  <Badge variant="warning">{t("settings.totpPendingBadge")}</Badge>
+                ) : null}
               </CardTitle>
-              {!me.totp.enabled && !me.totp.pending && (
+              {!me.totp.enabled && (
                 <CardDescription>{t("settings.totpDisabledDesc")}</CardDescription>
               )}
             </CardHeader>
@@ -929,52 +921,18 @@ export function SettingsPage() {
                   </AlertDialog>
                 </div>
               ) : me.totp.pending ? (
-                <div className="space-y-5">
-                  <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
-                    {me.totp.qr_data_uri && (
-                      <img
-                        alt="TOTP QR"
-                        className="size-36 rounded-lg border bg-white p-1.5"
-                        src={me.totp.qr_data_uri}
-                      />
-                    )}
-                    <div className="space-y-2">
-                      {me.totp.secret && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <code className="rounded bg-muted px-2 py-1 font-mono text-xs">
-                            {me.totp.secret}
-                          </code>
-                          <CopyButton label={t("settings.totpCopySecret")} value={me.totp.secret} />
-                        </div>
-                      )}
-                      <Button
-                        loading={mfaBusy}
-                        onClick={handleBeginTOTP}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        <RefreshCwIcon />
-                        {t("settings.totpRefreshQR")}
-                      </Button>
-                    </div>
-                  </div>
-                  <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={handleConfirmTOTP}>
-                    <div className="flex flex-1 flex-col gap-2">
-                      <Label htmlFor="totp-confirm-code">{t("settings.totpCodeLabel")}</Label>
-                      <Input
-                        autoComplete="one-time-code"
-                        id="totp-confirm-code"
-                        inputMode="numeric"
-                        onChange={(e) => setTotpCode(e.target.value)}
-                        placeholder={t("settings.totpCodePlaceholder")}
-                        required
-                        value={totpCode}
-                      />
-                    </div>
-                    <Button loading={mfaBusy} type="submit">
-                      {t("settings.totpConfirmBtn")}
-                    </Button>
-                  </form>
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={() => setTotpModalOpen(true)}>
+                    {t("settings.totpContinueBtn")}
+                  </Button>
+                  <Button
+                    loading={mfaBusy}
+                    onClick={handleBeginTOTP}
+                    variant="outline"
+                  >
+                    <RefreshCwIcon />
+                    {t("settings.totpRefreshQR")}
+                  </Button>
                 </div>
               ) : (
                 <Button loading={mfaBusy} onClick={handleBeginTOTP}>
@@ -1267,9 +1225,265 @@ export function SettingsPage() {
         </TabsPanel>
       </Tabs>
 
+      {/* Edit Profile Modal */}
+      <Dialog onOpenChange={setProfileOpen} open={profileOpen}>
+        <DialogPopup>
+          <form className="contents" onSubmit={handleProfileSave}>
+            <DialogHeader>
+              <DialogTitle>{t("settings.editProfileTitle")}</DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="space-y-4">
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="me-email">{t("settings.emailLabel")}</Label>
+                  <Input
+                    autoComplete="email"
+                    disabled={verifyRequired}
+                    id="me-email"
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    type="email"
+                    value={email}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="me-name">{t("settings.nameLabel")}</Label>
+                  <Input
+                    autoFocus={verifyRequired}
+                    id="me-name"
+                    maxLength={64}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={t("settings.namePlaceholder")}
+                    type="text"
+                    value={name}
+                  />
+                </div>
+              </div>
+            </DialogPanel>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>{t("common.cancel")}</DialogClose>
+              <Button loading={savingProfile} type="submit">
+                {savingProfile ? t("common.saving") : t("settings.saveProfile")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
+
+      {/* Change Email Modal */}
+      {verifyRequired && (
+        <Dialog onOpenChange={setEmailChangeOpen} open={emailChangeOpen}>
+          <DialogPopup>
+            {me.pending_email ? (
+              <form className="contents" onSubmit={handleConfirmEmailChange}>
+                <DialogHeader>
+                  <DialogTitle>{t("settings.emailChangeTitle")}</DialogTitle>
+                  <DialogDescription>
+                    {t("settings.emailChangePendingNotice", { email: me.pending_email })}
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogPanel>
+                  <div className="space-y-4">
+                    <div className="flex flex-col gap-2">
+                      <Label htmlFor="ec-code">{t("settings.emailChangeCodeLabel")}</Label>
+                      <Input
+                        autoComplete="one-time-code"
+                        autoFocus
+                        id="ec-code"
+                        inputMode="numeric"
+                        onChange={(e) => setEmailChangeCode(e.target.value)}
+                        placeholder={t("settings.totpCodePlaceholder")}
+                        required
+                        value={emailChangeCode}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        disabled={emailChangeBusy}
+                        onClick={handleResendEmailChange}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <RefreshCwIcon className="size-4" />
+                        {t("settings.emailChangeSendBtn")}
+                      </Button>
+                      <Button
+                        disabled={emailChangeBusy}
+                        onClick={handleCancelEmailChange}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {t("settings.emailChangeCancelBtn")}
+                      </Button>
+                    </div>
+                  </div>
+                </DialogPanel>
+                <DialogFooter>
+                  <DialogClose render={<Button variant="outline" />}>
+                    {t("common.cancel")}
+                  </DialogClose>
+                  <Button loading={emailChangeBusy} type="submit">
+                    {t("settings.emailChangeConfirmBtn")}
+                  </Button>
+                </DialogFooter>
+              </form>
+            ) : (
+              <form className="contents" onSubmit={handleRequestEmailChange}>
+                <DialogHeader>
+                  <DialogTitle>{t("settings.emailChangeTitle")}</DialogTitle>
+                  <DialogDescription>{t("settings.emailChangeDesc")}</DialogDescription>
+                </DialogHeader>
+                <DialogPanel>
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="ec-new">{t("settings.emailChangeNewLabel")}</Label>
+                    <Input
+                      autoComplete="email"
+                      autoFocus
+                      id="ec-new"
+                      onChange={(e) => setNewEmailInput(e.target.value)}
+                      placeholder="new@example.com"
+                      required
+                      type="email"
+                      value={newEmailInput}
+                    />
+                  </div>
+                </DialogPanel>
+                <DialogFooter>
+                  <DialogClose render={<Button variant="outline" />}>
+                    {t("common.cancel")}
+                  </DialogClose>
+                  <Button loading={emailChangeBusy} type="submit">
+                    {t("settings.emailChangeSendBtn")}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
+          </DialogPopup>
+        </Dialog>
+      )}
+
+      {/* Change Password Modal */}
+      <Dialog onOpenChange={setPasswordOpen} open={passwordOpen}>
+        <DialogPopup>
+          <form className="contents" onSubmit={handlePasswordChange}>
+            <DialogHeader>
+              <DialogTitle>
+                {me.user.has_password
+                  ? t("settings.passwordDialogTitle")
+                  : t("settings.passwordSetDialogTitle")}
+              </DialogTitle>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="space-y-4">
+                {me.user.has_password && (
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="cur-pw">{t("settings.currentPassword")}</Label>
+                    <Input
+                      autoComplete="current-password"
+                      autoFocus
+                      id="cur-pw"
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      required
+                      type="password"
+                      value={currentPassword}
+                    />
+                  </div>
+                )}
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="new-pw">{t("settings.newPassword")}</Label>
+                  <Input
+                    autoComplete="new-password"
+                    autoFocus={!me.user.has_password}
+                    id="new-pw"
+                    minLength={8}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    required
+                    type="password"
+                    value={newPassword}
+                  />
+                  <p className="text-xs text-muted-foreground">{t("settings.passwordHint")}</p>
+                </div>
+              </div>
+            </DialogPanel>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>{t("common.cancel")}</DialogClose>
+              <Button loading={savingPassword} type="submit">
+                {savingPassword ? t("common.saving") : t("settings.updatePassword")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
+
+      {/* TOTP Setup Modal */}
+      <Dialog onOpenChange={setTotpModalOpen} open={totpModalOpen}>
+        <DialogPopup>
+          <form className="contents" onSubmit={handleConfirmTOTP}>
+            <DialogHeader>
+              <DialogTitle>{t("settings.totpSetupTitle")}</DialogTitle>
+              <DialogDescription>{t("settings.totpSetupDesc")}</DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="space-y-5">
+                <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
+                  {me.totp.qr_data_uri && (
+                    <img
+                      alt="TOTP QR"
+                      className="size-36 rounded-lg border bg-white p-1.5"
+                      src={me.totp.qr_data_uri}
+                    />
+                  )}
+                  <div className="space-y-2">
+                    {me.totp.secret && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="break-all rounded bg-muted px-2 py-1 font-mono text-xs">
+                          {me.totp.secret}
+                        </code>
+                        <CopyButton label={t("settings.totpCopySecret")} value={me.totp.secret} />
+                      </div>
+                    )}
+                    <Button
+                      loading={mfaBusy}
+                      onClick={handleBeginTOTP}
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <RefreshCwIcon />
+                      {t("settings.totpRefreshQR")}
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="totp-confirm-code">{t("settings.totpCodeLabel")}</Label>
+                  <Input
+                    autoComplete="one-time-code"
+                    autoFocus
+                    id="totp-confirm-code"
+                    inputMode="numeric"
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder={t("settings.totpCodePlaceholder")}
+                    required
+                    value={totpCode}
+                  />
+                </div>
+              </div>
+            </DialogPanel>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>{t("common.cancel")}</DialogClose>
+              <Button loading={mfaBusy} type="submit">
+                {t("settings.totpConfirmBtn")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
+
       <Dialog onOpenChange={setWaDialogOpen} open={waDialogOpen}>
         <DialogPopup>
-          <form onSubmit={handleWebAuthnRegister}>
+          <form className="contents" onSubmit={handleWebAuthnRegister}>
             <DialogHeader>
               <DialogTitle>
                 {waKind === "webauthn"

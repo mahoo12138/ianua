@@ -109,7 +109,7 @@ export function TableHead({
   return (
     <th
       className={cn(
-        "h-10 whitespace-nowrap px-2.5 text-left align-middle font-medium text-muted-foreground leading-none has-[[role=checkbox]]:w-px last:has-[[role=checkbox]]:ps-0 first:has-[[role=checkbox]]:pe-0",
+        "h-11 whitespace-nowrap px-3 text-left align-middle font-medium text-muted-foreground leading-none not-in-data-[variant=card]:in-[[data-slot=card]]:first:ps-6 not-in-data-[variant=card]:in-[[data-slot=card]]:last:pe-6 has-[[role=checkbox]]:w-px last:has-[[role=checkbox]]:ps-0 first:has-[[role=checkbox]]:pe-0",
         className,
       )}
       data-slot="table-head"
@@ -125,7 +125,7 @@ export function TableCell({
   return (
     <td
       className={cn(
-        "whitespace-nowrap bg-clip-padding p-2.5 in-data-[slot=table-footer]:py-3.5 align-middle leading-none in-data-[variant=card]:first:ps-[calc(--spacing(2.5)-1px)] in-data-[variant=card]:last:pe-[calc(--spacing(2.5)-1px)] has-[[role=checkbox]]:w-px last:has-[[role=checkbox]]:ps-0 first:has-[[role=checkbox]]:pe-0",
+        "whitespace-nowrap bg-clip-padding px-3 py-3.5 in-data-[slot=table-footer]:py-3.5 align-middle leading-snug not-in-data-[variant=card]:in-[[data-slot=card]]:first:ps-6 not-in-data-[variant=card]:in-[[data-slot=card]]:last:pe-6 in-data-[variant=card]:first:ps-[calc(--spacing(3)-1px)] in-data-[variant=card]:last:pe-[calc(--spacing(3)-1px)] has-[[role=checkbox]]:w-px last:has-[[role=checkbox]]:ps-0 first:has-[[role=checkbox]]:pe-0",
         className,
       )}
       data-slot="table-cell"

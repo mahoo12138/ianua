@@ -17,7 +17,7 @@ export function PaginationBar({ page, pageSize, total, onPageChange }: Paginatio
   }
 
   return (
-    <div className="flex items-center justify-between gap-4 border-t px-4 py-3 text-xs text-muted-foreground">
+    <div className="flex items-center justify-between gap-4 border-t px-6 py-3 text-xs text-muted-foreground">
       <span>{t("common.pageInfo", { page, totalPages, total })}</span>
       <div className="flex items-center gap-2">
         <Button

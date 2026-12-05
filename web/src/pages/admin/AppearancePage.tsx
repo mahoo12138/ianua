@@ -1,6 +1,7 @@
 import {
   CheckIcon,
   DownloadIcon,
+  EditIcon,
   ExternalLinkIcon,
   ImagePlusIcon,
   RefreshCwIcon,
@@ -9,6 +10,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { BrandMark } from "@/components/BrandMark";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -24,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
@@ -69,14 +72,13 @@ export function AppearancePage() {
   const { refresh } = useAuth();
   const { t, translateError } = useI18n();
   const [data, setData] = useState<AdminAppearanceResponse | null>(null);
-  const [clientDrafts, setClientDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState("");
   const [savingTheme, setSavingTheme] = useState<string | null>(null);
-  const [savingClientId, setSavingClientId] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
 
-  // Branding state
+  // Branding modal state
+  const [brandingOpen, setBrandingOpen] = useState(false);
   const [brandSiteName, setBrandSiteName] = useState("");
   const [brandPrimaryColor, setBrandPrimaryColor] = useState("");
   const [brandLogoUrl, setBrandLogoUrl] = useState("");
@@ -85,6 +87,9 @@ export function AppearancePage() {
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [deletingLogo, setDeletingLogo] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
+
+  // Client theme override saving state
+  const [savingClientId, setSavingClientId] = useState<string | null>(null);
 
   // Theme ZIP import/delete state
   const [importOpen, setImportOpen] = useState(false);
@@ -107,11 +112,6 @@ export function AppearancePage() {
       const res = await api.adminAppearance();
       setData(res);
       applyBrandingFields(res.branding);
-      const map: Record<string, string> = {};
-      for (const c of res.clients ?? []) {
-        map[c.client_id] = c.theme || "__default__";
-      }
-      setClientDrafts(map);
       setErrMsg("");
     } catch (err) {
       setErrMsg(translateError(err));
@@ -123,6 +123,11 @@ export function AppearancePage() {
   useEffect(() => {
     void loadAppearance();
   }, [loadAppearance]);
+
+  const openBrandingModal = () => {
+    applyBrandingFields(data?.branding);
+    setBrandingOpen(true);
+  };
 
   const handleSaveBranding = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,6 +141,7 @@ export function AppearancePage() {
       });
       applyBrandingFields(res.branding);
       setData((prev) => (prev ? { ...prev, branding: res.branding } : prev));
+      setBrandingOpen(false);
       await refresh();
       toastManager.add({ title: t("admin.brandingSavedMsg"), type: "success" });
     } catch (err) {
@@ -224,9 +230,8 @@ export function AppearancePage() {
     }
   };
 
-  const handleSaveClientTheme = async (clientId: string) => {
-    const val = clientDrafts[clientId] ?? "__default__";
-    const theme = val === "__default__" ? "" : val;
+  const handleClientThemeChange = async (clientId: string, nextValue: string) => {
+    const theme = nextValue === "__default__" ? "" : nextValue;
     setSavingClientId(clientId);
     try {
       const res = await api.adminSetClientTheme(clientId, theme);
@@ -265,7 +270,7 @@ export function AppearancePage() {
     return (
       <div className="space-y-4">
         <Skeleton className="h-24 w-full rounded-2xl" />
-        <Skeleton className="h-56 w-full rounded-2xl" />
+        <Skeleton className="h-40 w-full rounded-2xl" />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Skeleton className="h-44 rounded-2xl" />
           <Skeleton className="h-44 rounded-2xl" />
@@ -285,6 +290,11 @@ export function AppearancePage() {
 
   const defaultLabel =
     data.themes.find((th) => th.name === data.default_theme)?.label ?? data.default_theme;
+
+  const clientThemeLabel = (themeName: string) =>
+    !themeName
+      ? t("admin.fieldThemeDefault")
+      : data.themes.find((th) => th.name === themeName)?.label ?? themeName;
 
   return (
     <div className="space-y-6">
@@ -307,11 +317,11 @@ export function AppearancePage() {
               }
             />
             <DialogPopup>
-              <DialogHeader>
-                <DialogTitle>{t("admin.themeImportTitle")}</DialogTitle>
-                <DialogDescription>{t("admin.themeImportDesc")}</DialogDescription>
-              </DialogHeader>
-              <form onSubmit={handleImportTheme}>
+              <form className="contents" onSubmit={handleImportTheme}>
+                <DialogHeader>
+                  <DialogTitle>{t("admin.themeImportTitle")}</DialogTitle>
+                  <DialogDescription>{t("admin.themeImportDesc")}</DialogDescription>
+                </DialogHeader>
                 <DialogPanel className="space-y-4">
                   <div className="flex flex-col gap-2">
                     <Label htmlFor="theme-import-name">{t("admin.themeImportName")}</Label>
@@ -356,117 +366,59 @@ export function AppearancePage() {
         </div>
       </div>
 
+      {/* Site Branding Summary Card */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">{t("admin.brandingSection")}</CardTitle>
           <CardDescription>{t("admin.brandingDesc")}</CardDescription>
-        </CardHeader>
-        <form onSubmit={handleSaveBranding}>
-          <CardContent className="grid gap-5 sm:grid-cols-2">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="brand-site-name">{t("admin.brandingSiteName")}</Label>
-              <Input
-                id="brand-site-name"
-                maxLength={64}
-                onChange={(e) => setBrandSiteName(e.target.value)}
-                value={brandSiteName}
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="brand-primary-color">{t("admin.brandingPrimaryColor")}</Label>
-              <div className="flex items-center gap-2">
-                <input
-                  aria-label={t("admin.brandingPrimaryColor")}
-                  className="h-9 w-11 shrink-0 cursor-pointer rounded-md border bg-background p-1"
-                  onChange={(e) => setBrandPrimaryColor(e.target.value)}
-                  type="color"
-                  value={/^#[0-9a-fA-F]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : "#3869ad"}
-                />
-                <Input
-                  id="brand-primary-color"
-                  onChange={(e) => setBrandPrimaryColor(e.target.value)}
-                  placeholder="#3869ad"
-                  value={brandPrimaryColor}
-                />
-                {brandPrimaryColor && (
-                  <Button
-                    onClick={() => setBrandPrimaryColor("")}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    {t("admin.brandingColorReset")}
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 sm:col-span-2">
-              <Label htmlFor="brand-logo-url">{t("admin.brandingLogo")}</Label>
-              <div className="flex flex-wrap items-center gap-3">
-                {brandLogoUrl && (
-                  <img
-                    alt=""
-                    className="size-10 rounded-lg border bg-muted object-contain p-1"
-                    src={brandLogoUrl}
-                  />
-                )}
-                <Input
-                  className="min-w-[220px] flex-1"
-                  id="brand-logo-url"
-                  onChange={(e) => setBrandLogoUrl(e.target.value)}
-                  placeholder="https://example.com/logo.png"
-                  value={brandLogoUrl}
-                />
-                <input
-                  accept="image/*"
-                  hidden
-                  onChange={handleLogoFileChange}
-                  ref={logoInputRef}
-                  type="file"
-                />
-                <Button
-                  loading={uploadingLogo}
-                  onClick={() => logoInputRef.current?.click()}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  <ImagePlusIcon />
-                  {t("admin.brandingLogoUpload")}
-                </Button>
-                {brandLogoUrl && (
-                  <Button
-                    loading={deletingLogo}
-                    onClick={handleDeleteLogo}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    {t("admin.brandingLogoDelete")}
-                  </Button>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">{t("admin.brandingLogoHint")}</p>
-            </div>
-
-            <div className="flex flex-col gap-2 sm:col-span-2">
-              <Label htmlFor="brand-footer-text">{t("admin.brandingFooterText")}</Label>
-              <Input
-                id="brand-footer-text"
-                maxLength={200}
-                onChange={(e) => setBrandFooterText(e.target.value)}
-                value={brandFooterText}
-              />
-            </div>
-          </CardContent>
-          <CardFooter>
-            <Button loading={savingBranding} type="submit">
-              {t("common.save")}
+          <CardAction>
+            <Button onClick={openBrandingModal} size="sm" variant="outline">
+              <EditIcon />
+              {t("common.edit")}
             </Button>
-          </CardFooter>
-        </form>
+          </CardAction>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+            {data.branding?.logo_url ? (
+              <img
+                alt=""
+                className="size-12 shrink-0 rounded-xl border bg-muted object-contain p-1.5"
+                src={data.branding.logo_url}
+              />
+            ) : (
+              <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                <BrandMark className="size-7 text-current" />
+              </span>
+            )}
+            <dl className="grid flex-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+              <div className="space-y-0.5">
+                <dt className="text-xs text-muted-foreground">{t("admin.brandingSiteName")}</dt>
+                <dd className="font-medium">{data.branding?.site_name || "—"}</dd>
+              </div>
+              <div className="space-y-0.5">
+                <dt className="text-xs text-muted-foreground">{t("admin.brandingPrimaryColor")}</dt>
+                <dd className="flex items-center gap-2">
+                  {data.branding?.primary_color ? (
+                    <>
+                      <span
+                        className="inline-block size-4 rounded border"
+                        style={{ backgroundColor: data.branding.primary_color }}
+                      />
+                      <code className="font-mono text-xs">{data.branding.primary_color}</code>
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">{t("admin.brandingColorDefault")}</span>
+                  )}
+                </dd>
+              </div>
+              <div className="space-y-0.5 sm:col-span-2">
+                <dt className="text-xs text-muted-foreground">{t("admin.brandingFooterText")}</dt>
+                <dd className="text-muted-foreground">{data.branding?.footer_text || "—"}</dd>
+              </div>
+            </dl>
+          </div>
+        </CardContent>
       </Card>
 
       <section className="space-y-3">
@@ -620,45 +572,40 @@ export function AppearancePage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>{t("admin.colClient")}</TableHead>
-                  <TableHead>{t("admin.fieldTheme")}</TableHead>
-                  <TableHead className="text-right">{t("admin.colAction")}</TableHead>
+                  <TableHead className="w-64">{t("admin.fieldTheme")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.clients.map((c) => {
-                  const selected = clientDrafts[c.client_id] ?? "__default__";
-                  const selectedLabel =
-                    selected === "__default__"
-                      ? t("admin.fieldThemeDefault")
-                      : data.themes.find((th) => th.name === selected)?.label ?? selected;
-                  const unchanged =
-                    (selected === "__default__" ? "" : selected) === (c.theme || "");
-
+                  const selected = c.theme || "__default__";
                   return (
                     <TableRow key={c.client_id}>
                       <TableCell>
-                        <Link
-                          className="font-medium hover:underline"
-                          to={`/admin/clients/${c.client_id}`}
-                        >
-                          {c.client_name}
-                        </Link>
-                        <div className="font-mono text-xs text-muted-foreground">
-                          {c.client_id}
+                        <div className="space-y-1">
+                          <Link
+                            className="font-medium hover:underline"
+                            to={`/admin/clients/${c.client_id}`}
+                          >
+                            {c.client_name}
+                          </Link>
+                          <div className="font-mono text-xs text-muted-foreground">
+                            {c.client_id}
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell className="w-64">
                         <Select
-                          onValueChange={(v) =>
-                            setClientDrafts((prev) => ({
-                              ...prev,
-                              [c.client_id]: v || "__default__",
-                            }))
-                          }
+                          disabled={savingClientId === c.client_id}
+                          onValueChange={(v) => {
+                            const next = v || "__default__";
+                            if (next !== selected) {
+                              void handleClientThemeChange(c.client_id, next);
+                            }
+                          }}
                           value={selected}
                         >
                           <SelectTrigger>
-                            <SelectValue>{selectedLabel}</SelectValue>
+                            <SelectValue>{clientThemeLabel(c.theme)}</SelectValue>
                           </SelectTrigger>
                           <SelectPopup>
                             <SelectItem value="__default__">
@@ -672,17 +619,6 @@ export function AppearancePage() {
                           </SelectPopup>
                         </Select>
                       </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          disabled={unchanged}
-                          loading={savingClientId === c.client_id}
-                          onClick={() => handleSaveClientTheme(c.client_id)}
-                          size="sm"
-                          variant="outline"
-                        >
-                          {t("common.save")}
-                        </Button>
-                      </TableCell>
                     </TableRow>
                   );
                 })}
@@ -691,6 +627,132 @@ export function AppearancePage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Site Branding Edit Modal */}
+      <Dialog onOpenChange={setBrandingOpen} open={brandingOpen}>
+        <DialogPopup className="max-w-xl">
+          <form className="contents" onSubmit={handleSaveBranding}>
+            <DialogHeader>
+              <DialogTitle>{t("admin.brandingEditTitle")}</DialogTitle>
+              <DialogDescription>{t("admin.brandingDesc")}</DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="brand-site-name">{t("admin.brandingSiteName")}</Label>
+                  <Input
+                    autoFocus
+                    id="brand-site-name"
+                    maxLength={64}
+                    onChange={(e) => setBrandSiteName(e.target.value)}
+                    value={brandSiteName}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="brand-primary-color">{t("admin.brandingPrimaryColor")}</Label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      aria-label={t("admin.brandingPrimaryColor")}
+                      className="h-9 w-11 shrink-0 cursor-pointer rounded-md border bg-background p-1"
+                      onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                      type="color"
+                      value={
+                        /^#[0-9a-fA-F]{6}$/.test(brandPrimaryColor) ? brandPrimaryColor : "#3869ad"
+                      }
+                    />
+                    <Input
+                      id="brand-primary-color"
+                      onChange={(e) => setBrandPrimaryColor(e.target.value)}
+                      placeholder="#3869ad"
+                      value={brandPrimaryColor}
+                    />
+                    {brandPrimaryColor && (
+                      <Button
+                        onClick={() => setBrandPrimaryColor("")}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {t("admin.brandingColorReset")}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:col-span-2">
+                  <Label htmlFor="brand-logo-url">{t("admin.brandingLogo")}</Label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {brandLogoUrl ? (
+                      <img
+                        alt=""
+                        className="size-10 rounded-lg border bg-muted object-contain p-1"
+                        src={brandLogoUrl}
+                      />
+                    ) : (
+                      <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                        <BrandMark className="size-6 text-current" />
+                      </span>
+                    )}
+                    <Input
+                      className="min-w-[180px] flex-1"
+                      id="brand-logo-url"
+                      onChange={(e) => setBrandLogoUrl(e.target.value)}
+                      placeholder="https://example.com/logo.png"
+                      value={brandLogoUrl}
+                    />
+                    <input
+                      accept="image/*"
+                      hidden
+                      onChange={handleLogoFileChange}
+                      ref={logoInputRef}
+                      type="file"
+                    />
+                    <Button
+                      loading={uploadingLogo}
+                      onClick={() => logoInputRef.current?.click()}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      <ImagePlusIcon />
+                      {t("admin.brandingLogoUpload")}
+                    </Button>
+                    {brandLogoUrl && (
+                      <Button
+                        loading={deletingLogo}
+                        onClick={handleDeleteLogo}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {t("admin.brandingLogoDelete")}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t("admin.brandingLogoHint")}</p>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:col-span-2">
+                  <Label htmlFor="brand-footer-text">{t("admin.brandingFooterText")}</Label>
+                  <Input
+                    id="brand-footer-text"
+                    maxLength={200}
+                    onChange={(e) => setBrandFooterText(e.target.value)}
+                    value={brandFooterText}
+                  />
+                </div>
+              </div>
+            </DialogPanel>
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline" />}>{t("common.cancel")}</DialogClose>
+              <Button loading={savingBranding} type="submit">
+                {t("common.save")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }
