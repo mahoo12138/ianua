@@ -38,9 +38,14 @@ body::before{
   -webkit-backdrop-filter:blur(22px) saturate(150%); backdrop-filter:blur(22px) saturate(150%);
   max-width:100%; overflow-wrap:break-word;
 }
-.brand{display:flex; align-items:center; gap:9px; color:var(--brand); margin-bottom:22px}
-.wordmark{font-size:13.5px; font-weight:650; letter-spacing:.14em; text-transform:uppercase; color:var(--fg2)}
-.wordmark b{color:var(--brand); font-weight:750}
+.brand{display:flex; align-items:center; gap:11px; color:var(--brand); margin-bottom:22px}
+.brand .brand-mark{width:28px; height:28px; color:var(--brand)}
+.wordmark{font-size:15px; font-weight:650; letter-spacing:-.01em; color:var(--fg2)}
+.wordmark b{color:var(--fg); font-weight:700}
+.brand-sub{color:var(--muted); opacity:1}
+.consent-node{border-color:var(--line); background:var(--card-2); color:var(--fg)}
+.consent-idp{border-color:color-mix(in oklab, var(--brand) 38%, transparent); background:var(--brand-soft); color:var(--brand)}
+.consent-link{color:var(--muted); opacity:.85}
 h1.title{font-size:23px; line-height:1.25; margin:0 0 6px; letter-spacing:-.01em; font-weight:680}
 h1.title.solo{margin-bottom:20px;}
 p.sub{margin:0 0 22px; font-size:13.5px; color:var(--muted); word-break:break-word}

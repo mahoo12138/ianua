@@ -1,4 +1,20 @@
 {{template "head" .}}
+    <div class="consent-bridge" aria-label="{{.Branding.SiteName}} 授权给 {{.ClientName}}">
+      <div class="consent-node consent-idp" title="{{.Branding.SiteName}}">
+        {{if .Branding.LogoURL}}<img class="consent-node-img" src="{{.Branding.LogoURL}}" alt="{{.Branding.SiteName}}">{{else}}{{template "brand-mark" .}}{{end}}
+      </div>
+      <div class="consent-link" aria-hidden="true">
+        <span class="consent-line"></span>
+        <svg class="consent-arrow" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M4.5 10h11M11.5 6l4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="consent-line"></span>
+      </div>
+      <div class="consent-node consent-client" title="{{.ClientName}}">
+        {{if .ClientLogoURI}}<img class="consent-node-img" src="{{.ClientLogoURI}}" alt="{{.ClientName}}">{{else}}<span class="consent-initial">{{initial .ClientName}}</span>{{end}}
+      </div>
+    </div>
+
     <h1 class="title">{{.Title}}</h1>
     <p class="sub">{{.Subtitle}}</p>
 
@@ -14,7 +30,7 @@
     </div>
     {{end}}
 
-    <p class="hint"><b>{{.ClientName}}</b> 请求访问以下信息：</p>
+    <p class="hint"><b>{{.ClientName}}</b> 请求访问您的 <b>{{.Branding.SiteName}}</b> 账户信息：</p>
     <ul class="scopes">
       {{range .Scopes}}
       <li>

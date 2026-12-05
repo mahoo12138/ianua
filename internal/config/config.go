@@ -86,7 +86,7 @@ func Load() (*Config, error) {
 		PublicBaseURL:            publicBase,
 		OIDCIssuer:               issuer,
 		BasePath:                 NormalizeBase(os.Getenv("UI_BASE_PATH")),
-		SiteName:                 env("SITE_NAME", "ianua"),
+		SiteName:                 env("SITE_NAME", "Mahoo ID"),
 		DBPath:                   env("DB_PATH", "/data/ianua.db"),
 		CustomTemplatesDir:       env("CUSTOM_TEMPLATES_DIR", "/data/custom-templates"),
 		DevMode:                  devMode,

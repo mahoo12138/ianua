@@ -25,9 +25,14 @@ body{
 }
 .wrap{position:relative; width:100%; max-width:400px; min-width:0}
 .card{background:none; border:0; padding:0; box-shadow:none; max-width:100%; overflow-wrap:break-word}
-.brand{display:flex; align-items:center; gap:10px; color:var(--fg); margin-bottom:36px}
-.wordmark{font-size:12.5px; font-weight:650; letter-spacing:.18em; text-transform:uppercase; color:var(--fg2)}
-.wordmark b{color:var(--fg); font-weight:750}
+.brand{display:flex; align-items:center; gap:11px; color:var(--fg); margin-bottom:36px}
+.brand .brand-mark{width:28px; height:28px; color:var(--fg)}
+.wordmark{font-size:15px; font-weight:650; letter-spacing:-.01em; color:var(--fg2)}
+.wordmark b{color:var(--fg); font-weight:700}
+.brand-sub{color:var(--muted); opacity:1}
+.consent-node{border-radius:2px; border-color:var(--line-2); background:var(--bg2); color:var(--fg)}
+.consent-idp{border-color:var(--fg); background:var(--fg); color:var(--bg)}
+.consent-link{color:var(--muted); opacity:.85}
 h1.title{font-size:28px; line-height:1.2; margin:0 0 8px; letter-spacing:-.02em; font-weight:700}
 h1.title.solo{margin-bottom:24px;}
 p.sub{margin:0 0 26px; font-size:14px; color:var(--muted); word-break:break-word}

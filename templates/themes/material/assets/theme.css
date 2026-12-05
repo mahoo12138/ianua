@@ -80,9 +80,14 @@ body::before{
   max-width:100%; overflow-wrap:break-word;
 }
 
-.brand{display:flex; align-items:center; gap:10px; color:var(--md-primary); margin-bottom:26px}
-.wordmark{font-size:14px; font-weight:600; letter-spacing:.01em; color:var(--md-on-surface-variant)}
+.brand{display:flex; align-items:center; gap:11px; color:var(--md-primary); margin-bottom:26px}
+.brand .brand-mark{width:30px; height:30px; color:var(--md-primary)}
+.wordmark{font-size:15px; font-weight:600; letter-spacing:-.01em; color:var(--md-on-surface-variant)}
 .wordmark b{color:var(--md-primary); font-weight:700}
+.brand-sub{color:var(--md-on-surface-variant); opacity:.82}
+.consent-node{border-radius:var(--md-shape-md); border-color:var(--md-outline-variant); background:var(--md-surface-container-high); color:var(--md-on-surface)}
+.consent-idp{border-color:transparent; background:var(--md-primary-container); color:var(--md-on-primary-container)}
+.consent-link{color:var(--md-on-surface-variant); opacity:.8}
 
 h1.title{
   font-size:28px; line-height:1.22; margin:0 0 8px;

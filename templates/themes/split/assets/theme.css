@@ -31,9 +31,11 @@ body{
     radial-gradient(560px 420px at 0% 100%, rgba(0,0,0,.3), transparent 62%);
 }
 .hero > *{position:relative}
-.brand{display:flex; align-items:center; gap:9px; color:#cfe0fa; margin-bottom:0}
-.hero .wordmark{font-size:13.5px; font-weight:650; letter-spacing:.14em; text-transform:uppercase; color:#9db8e8}
-.hero .wordmark b{color:#ffffff; font-weight:750}
+.brand{display:flex; align-items:center; gap:11px; color:#ffffff; margin-bottom:0}
+.brand .brand-mark{width:30px; height:30px; color:#ffffff}
+.hero .wordmark{font-size:15px; font-weight:650; letter-spacing:-.01em; color:#dbe8fc}
+.hero .wordmark b{color:#ffffff; font-weight:700}
+.hero .brand-sub{color:rgba(234,241,252,.72); opacity:1}
 .hero-main{margin:26px 0}
 .hero-main h2{margin:0 0 12px; font-size:30px; line-height:1.32; font-weight:680; letter-spacing:-.01em; color:#fff}
 .hero-main p{margin:0; color:#b9cbec; font-size:14.5px; line-height:1.75}
@@ -48,8 +50,11 @@ body{
   padding:28px 28px 22px; box-shadow:var(--shadow);
   max-width:100%; overflow-wrap:break-word;
 }
-.wordmark{font-size:13.5px; font-weight:650; letter-spacing:.14em; text-transform:uppercase; color:var(--fg2)}
-.wordmark b{color:var(--brand); font-weight:750}
+.wordmark{font-size:15px; font-weight:650; letter-spacing:-.01em; color:var(--fg2)}
+.wordmark b{color:var(--brand); font-weight:700}
+.consent-node{border-color:var(--line); background:var(--card-2); color:var(--fg)}
+.consent-idp{border-color:var(--brand); background:var(--brand); color:#ffffff}
+.consent-link{color:var(--muted); opacity:.85}
 h1.title{font-size:23px; line-height:1.25; margin:0 0 6px; letter-spacing:-.01em; font-weight:680}
 h1.title.solo{margin-bottom:20px;}
 p.sub{margin:0 0 22px; font-size:13.5px; color:var(--muted); word-break:break-word}

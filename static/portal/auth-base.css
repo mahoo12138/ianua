@@ -40,11 +40,93 @@ altcha-widget .altcha-footer {
 }
 
 .brand-logo {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  border-radius: 7px;
+  display: block;
+  flex: none;
+}
+
+.brand-mark {
+  display: block;
+  flex: none;
+}
+
+.brand-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  line-height: 1.2;
+}
+
+.brand-sub {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  opacity: 0.68;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.consent-bridge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 18px;
+}
+
+.consent-node {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  overflow: hidden;
+}
+
+.consent-node .brand-mark {
+  width: 26px;
+  height: 26px;
+}
+
+.consent-node-img {
   width: 28px;
   height: 28px;
   object-fit: contain;
   border-radius: 6px;
   display: block;
+}
+
+.consent-initial {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.consent-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 44px;
+  opacity: 0.55;
+}
+
+.consent-line {
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.45;
+}
+
+.consent-arrow {
+  flex: none;
 }
 
 ianua-captcha,

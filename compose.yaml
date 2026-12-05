@@ -24,7 +24,7 @@ services:
       PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:?缺少 PUBLIC_BASE_URL，请在 .env 中设置}"
       OIDC_ISSUER: "${OIDC_ISSUER:-}"
       UI_BASE_PATH: "${UI_BASE_PATH:-/}"
-      SITE_NAME: "${SITE_NAME:-ianua}"
+      SITE_NAME: "${SITE_NAME:-Mahoo ID}"
       MASTER_SECRET: "${MASTER_SECRET:?缺少 MASTER_SECRET，请运行 ./scripts/gen-env.sh}"
       DB_PATH: "${DB_PATH:-/data/ianua.db}"
       CUSTOM_TEMPLATES_DIR: "${CUSTOM_TEMPLATES_DIR:-/data/custom-templates}"

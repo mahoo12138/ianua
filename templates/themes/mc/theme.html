@@ -7,6 +7,7 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="csp-nonce" content="{{.CSPNonce}}">
 <title>{{.Title}} · {{.Branding.SiteName}}</title>
+{{template "brand-favicon" .}}
 <link rel="preload" href="{{assetURL .Prefix "mc" "pixel.woff2"}}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{.Prefix}}/branding.css{{if .Branding.Version}}?v={{.Branding.Version}}{{end}}">
 <link rel="stylesheet" href="{{portalAssetURL .Prefix "auth-base.css"}}">
@@ -34,8 +35,11 @@
   <div class="card">
     <span class="splash" aria-hidden="true">{{randomOf "100% 自托管!" "支持通行密钥!" "单二进制!" "纯 Go 实现!" "身份 + OIDC!" "别用 admin 当密码!" "先登录,再挖矿!"}}</span>
     <div class="brand">
-      {{if .Branding.LogoURL}}<img class="brand-logo" src="{{.Branding.LogoURL}}" alt="">{{else}}<img src="{{assetURL .Prefix "mc" "grass-side.png"}}" width="32" height="32" alt="">{{end}}
-      <span class="wordmark"><b>{{.Branding.SiteName}}</b></span>
+      {{if .Branding.LogoURL}}<img class="brand-logo" src="{{.Branding.LogoURL}}" alt="">{{else}}{{template "brand-mark" .}}{{end}}
+      <div class="brand-meta">
+        <span class="wordmark"><b>{{.Branding.SiteName}}</b></span>
+        <span class="brand-sub">ianua · Self-hosted Identity Provider</span>
+      </div>
     </div>
 {{end}}
 
