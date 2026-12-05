@@ -73,6 +73,7 @@ type PageData struct {
 	// Consent / Logout
 	ClientName      string
 	ClientID        string
+	ClientLogoURI   string
 	Scopes          []ScopeItem
 	OIDCLogoutToken string
 }

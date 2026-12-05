@@ -2831,3 +2831,40 @@ func TestMilestone4EndToEndFlows(t *testing.T) {
 		t.Fatalf("GET /api/v1/admin/audit = %d %s", audResp.Code, audResp.Body.String())
 	}
 }
+
+func TestFaviconAndBrandLogoAssets(t *testing.T) {
+	h := newWebHarness(t, false)
+
+	// Root favicon.svg, favicon.ico and portal-assets SVG files
+	favSVG := h.do(http.MethodGet, "/favicon.svg", nil, nil)
+	if favSVG.Code != http.StatusOK || !strings.Contains(favSVG.Header().Get("Content-Type"), "image/svg+xml") || !strings.Contains(favSVG.Body.String(), "<svg") {
+		t.Fatalf("GET /favicon.svg = %d ct=%q", favSVG.Code, favSVG.Header().Get("Content-Type"))
+	}
+	favICO := h.do(http.MethodGet, "/favicon.ico", nil, nil)
+	if favICO.Code != http.StatusOK || !strings.Contains(favICO.Header().Get("Content-Type"), "image/x-icon") || favICO.Body.Len() < 100 {
+		t.Fatalf("GET /favicon.ico = %d ct=%q len=%d", favICO.Code, favICO.Header().Get("Content-Type"), favICO.Body.Len())
+	}
+	markSVG := h.do(http.MethodGet, "/portal-assets/logo-mark.svg", nil, nil)
+	if markSVG.Code != http.StatusOK || !strings.Contains(markSVG.Header().Get("Content-Type"), "image/svg+xml") || !strings.Contains(markSVG.Body.String(), "viewBox=\"0 0 64 64\"") {
+		t.Fatalf("GET /portal-assets/logo-mark.svg = %d ct=%q", markSVG.Code, markSVG.Header().Get("Content-Type"))
+	}
+
+	// Login page embeds brand-mark SVG and favicon link
+	loginRR := h.do(http.MethodGet, "/login", nil, nil)
+	if loginRR.Code != http.StatusOK || !strings.Contains(loginRR.Body.String(), `class="brand-mark"`) || !strings.Contains(loginRR.Body.String(), "/portal-assets/favicon.svg") {
+		t.Fatalf("GET /login missing brand-mark or favicon link")
+	}
+
+	// SPA index includes rewritten favicon links
+	regRR := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, regRR.Body.String())},
+		"email":    {"brand@example.com"},
+		"name":     {"Brand"},
+		"password": {"StrongPass123"},
+	}, nil)
+	spaRR := h.do(http.MethodGet, "/", nil, nil)
+	if spaRR.Code != http.StatusOK || !strings.Contains(spaRR.Body.String(), "/portal-assets/favicon.svg") || !strings.Contains(spaRR.Body.String(), "/portal-assets/favicon.ico") {
+		t.Fatalf("SPA index missing favicon links: %s", spaRR.Body.String())
+	}
+}

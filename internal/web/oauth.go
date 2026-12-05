@@ -71,6 +71,9 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		d.AuthReqID = ar.ID
 		d.ClientName = clientDisplayLabel(client)
 		d.ClientID = client.ClientID
+		if logoURI, ok := validateLogoURI(client.LogoURI); ok {
+			d.ClientLogoURI = logoURI
+		}
 		d.Scopes = scopeItems(ar.Scopes)
 		d.Session = &ui.SessionView{ID: sess.ID, Identity: uv}
 		d.Identity = uv.Traits

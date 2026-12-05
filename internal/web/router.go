@@ -158,6 +158,12 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	// Static, theme & SPA assets
+	uiMux.HandleFunc("GET /favicon.svg", func(w http.ResponseWriter, r *http.Request) {
+		s.UI.ServeStaticFile(w, r, "static/portal/favicon.svg")
+	})
+	uiMux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		s.UI.ServeStaticFile(w, r, "static/portal/favicon.ico")
+	})
 	uiMux.HandleFunc("GET /themes-assets/{theme}/{file...}", s.UI.ServeThemeAsset)
 	uiMux.HandleFunc("GET /portal-assets/", func(w http.ResponseWriter, r *http.Request) {
 		s.UI.ServeStaticAsset(w, r, "/portal-assets/", "static/portal/")
@@ -169,6 +175,12 @@ func (s *Server) Handler() http.Handler {
 		return s.securityHeaders(combineMux(mux, uiMux))
 	}
 
+	mux.HandleFunc("GET /favicon.svg", func(w http.ResponseWriter, r *http.Request) {
+		s.UI.ServeStaticFile(w, r, "static/portal/favicon.svg")
+	})
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		s.UI.ServeStaticFile(w, r, "static/portal/favicon.ico")
+	})
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.Handle(s.Cfg.BasePath+"/", http.StripPrefix(s.Cfg.BasePath, uiMux))
 	mux.HandleFunc(s.Cfg.BasePath, func(w http.ResponseWriter, r *http.Request) {

@@ -72,6 +72,7 @@ func (s *Server) buildAuthContext(r *http.Request, d *ui.PageData) ui.AuthContex
 		"mfa_has_recovery": d.MFAHasRecovery,
 		"client_name":      d.ClientName,
 		"client_id":        d.ClientID,
+		"client_logo_uri":  d.ClientLogoURI,
 		"oidc_logout":      d.OIDCLogoutToken,
 		"invite":           d.InviteToken,
 		"invite_valid":     d.InviteValid,
@@ -290,6 +291,9 @@ func (s *Server) handleAPIAuthFlow(w http.ResponseWriter, r *http.Request) {
 		d.Subtitle = describeOIDCClient(c)
 		d.ClientName = clientDisplayLabel(c)
 		d.ClientID = c.ClientID
+		if logoURI, ok := validateLogoURI(c.LogoURI); ok {
+			d.ClientLogoURI = logoURI
+		}
 		d.Scopes = scopeItems(ar.Scopes)
 		d.Session = &ui.SessionView{ID: sess.ID, Identity: uv}
 		d.Theme = s.pickTheme(w, r, c.ClientID)

@@ -408,10 +408,10 @@ func (s *Server) branding(ctx context.Context) ui.Branding {
 		}
 	}
 	if b.SiteName == "" {
-		b.SiteName = "ianua"
+		b.SiteName = "Mahoo ID"
 	}
 	if b.FooterText == "" {
-		b.FooterText = b.SiteName + " 统一身份认证"
+		b.FooterText = ui.DefaultFooterText(b.SiteName)
 	}
 	sum := sha256.Sum256([]byte(b.SiteName + "\x00" + b.LogoURL + "\x00" + b.PrimaryColor + "\x00" + b.FooterText))
 	b.Version = hex.EncodeToString(sum[:4])

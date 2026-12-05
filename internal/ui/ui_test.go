@@ -52,6 +52,7 @@ func TestBuiltinThemesRenderAllPages(t *testing.T) {
 		MFAHasRecovery: true,
 		ClientName:     "App",
 		ClientID:       "c1",
+		ClientLogoURI:  "https://app.example.com/logo.png",
 		Scopes:         []ScopeItem{{Name: "openid", Label: "确认身份", Desc: "用于确认您为同一账号"}},
 		Session: &SessionView{
 			ID: "s1",
@@ -83,6 +84,12 @@ func TestBuiltinThemesRenderAllPages(t *testing.T) {
 			}
 			if !strings.Contains(body, "</html>") {
 				t.Fatalf("theme %q page %q incomplete HTML", th.Name, page)
+			}
+			if !strings.Contains(body, "favicon.svg") || !strings.Contains(body, `class="brand-mark"`) {
+				t.Fatalf("theme %q page %q missing favicon or brand-mark SVG", th.Name, page)
+			}
+			if page == "consent.html" && (!strings.Contains(body, `class="consent-bridge"`) || !strings.Contains(body, `https://app.example.com/logo.png`)) {
+				t.Fatalf("theme %q consent page missing consent-bridge or client logo", th.Name)
 			}
 			// Strict CSP checks: no inline <style>, no style="", no inline event handlers, no inline executable <script>.
 			if strings.Contains(strings.ToLower(body), "<style") || strings.Contains(body, ` style="`) || strings.Contains(body, "onclick=") || strings.Contains(body, "onerror=") {

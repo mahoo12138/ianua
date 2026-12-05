@@ -57,6 +57,7 @@ var builtinCatalog = map[string]ThemeInfo{
 
 var sharedPageFiles = []string{
 	"_avatar.html",
+	"_brand.html",
 	"login.html",
 	"registration.html",
 	"mfa.html",
@@ -515,7 +516,7 @@ func (r *Renderer) RenderStatus(w http.ResponseWriter, status int, pageName stri
 		d.Branding.SiteName = d.SiteName
 	}
 	if d.Branding.FooterText == "" {
-		d.Branding.FooterText = d.Branding.SiteName + " 统一身份认证"
+		d.Branding.FooterText = DefaultFooterText(d.Branding.SiteName)
 	}
 	if d.Locale == "" {
 		d.Locale = "zh-CN"
@@ -603,9 +604,24 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
+// DefaultFooterText builds the default brand hierarchy footer line.
+func DefaultFooterText(siteName string) string {
+	siteName = strings.TrimSpace(siteName)
+	if siteName == "" || strings.EqualFold(siteName, "ianua") {
+		return "ianua · Self-hosted Identity Provider"
+	}
+	return siteName + " · ianua · Self-hosted Identity Provider"
+}
+
+func (r *Renderer) PortalAssetURL(prefix, file string) string {
+	return portalURLWithVersion(r.currentSnap(), prefix, file)
+}
+
 func portalURLWithVersion(s *snapshot, prefix, file string) string {
-	if v := s.portalVers[file]; v != "" {
-		return fmt.Sprintf("%s/portal-assets/%s?v=%s", prefix, file, v)
+	if s != nil {
+		if v := s.portalVers[file]; v != "" {
+			return fmt.Sprintf("%s/portal-assets/%s?v=%s", prefix, file, v)
+		}
 	}
 	return fmt.Sprintf("%s/portal-assets/%s", prefix, file)
 }
@@ -619,6 +635,12 @@ func renderHeadlessHTML(raw []byte, themeName string, d *PageData, s *snapshot) 
 	var tags []string
 	if d.CSPNonce != "" {
 		tags = append(tags, `<meta name="csp-nonce" content="`+html.EscapeString(d.CSPNonce)+`">`)
+	}
+	if !strings.Contains(strings.ToLower(page), `rel="icon"`) && !strings.Contains(strings.ToLower(page), `rel='icon'`) {
+		tags = append(tags,
+			`<link rel="icon" type="image/svg+xml" href="`+html.EscapeString(portalURLWithVersion(s, d.Prefix, "favicon.svg"))+`">`,
+			`<link rel="icon" sizes="32x32" href="`+html.EscapeString(portalURLWithVersion(s, d.Prefix, "favicon.ico"))+`">`,
+		)
 	}
 	brandingHref := d.Prefix + "/branding.css"
 	if d.Branding.Version != "" {
@@ -714,6 +736,7 @@ var assetContentTypes = map[string]string{
 	".mjs":   "text/javascript; charset=utf-8",
 	".json":  "application/json; charset=utf-8",
 	".svg":   "image/svg+xml",
+	".ico":   "image/x-icon",
 	".png":   "image/png",
 	".jpg":   "image/jpeg",
 	".jpeg":  "image/jpeg",
@@ -776,7 +799,11 @@ func (r *Renderer) ServeStaticAsset(w http.ResponseWriter, req *http.Request, ur
 		http.NotFound(w, req)
 		return
 	}
-	data, err := fs.ReadFile(r.baseStaticFS(), dir+rel)
+	r.ServeStaticFile(w, req, dir+rel)
+}
+
+func (r *Renderer) ServeStaticFile(w http.ResponseWriter, req *http.Request, filePath string) {
+	data, err := fs.ReadFile(r.baseStaticFS(), filePath)
 	if err != nil {
 		http.NotFound(w, req)
 		return
@@ -789,7 +816,7 @@ func (r *Renderer) ServeStaticAsset(w http.ResponseWriter, req *http.Request, ur
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	ct := assetContentTypes[path.Ext(rel)]
+	ct := assetContentTypes[strings.ToLower(path.Ext(filePath))]
 	if ct == "" {
 		ct = "application/octet-stream"
 	}

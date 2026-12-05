@@ -63,11 +63,20 @@ func (s *Server) serveSPAIndex(w http.ResponseWriter, r *http.Request) {
 	page = strings.ReplaceAll(page, "./assets/", assetPrefix)
 	page = strings.ReplaceAll(page, `"/assets/`, `"`+assetPrefix)
 
+	faviconSVG := s.UI.PortalAssetURL(s.Cfg.BasePath, "favicon.svg")
+	faviconICO := s.UI.PortalAssetURL(s.Cfg.BasePath, "favicon.ico")
+	page = strings.ReplaceAll(page, `href="./favicon.svg"`, `href="`+html.EscapeString(faviconSVG)+`"`)
+	page = strings.ReplaceAll(page, `href="/favicon.svg"`, `href="`+html.EscapeString(faviconSVG)+`"`)
+
 	var headTags []string
 	if nonce := s.cspNonce(r); nonce != "" {
 		headTags = append(headTags, `<meta name="csp-nonce" content="`+html.EscapeString(nonce)+`">`)
 	}
 	headTags = append(headTags, `<meta name="ianua-base" content="`+html.EscapeString(s.Cfg.BasePath)+`">`)
+	if !strings.Contains(strings.ToLower(page), `rel="icon"`) && !strings.Contains(strings.ToLower(page), `rel='icon'`) {
+		headTags = append(headTags, `<link rel="icon" type="image/svg+xml" href="`+html.EscapeString(faviconSVG)+`">`)
+	}
+	headTags = append(headTags, `<link rel="icon" sizes="32x32" href="`+html.EscapeString(faviconICO)+`">`)
 	if r != nil {
 		b := s.branding(r.Context())
 		if b.Version != "" {
