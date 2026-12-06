@@ -269,8 +269,7 @@ export function SettingsPage() {
     setPasswordOpen(true);
   };
 
-  const handleProfileSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitProfileSave = async () => {
     setSavingProfile(true);
     try {
       const targetEmail = verifyRequired && me ? me.user.email : email;
@@ -282,14 +281,22 @@ export function SettingsPage() {
       });
       await Promise.all([loadMe(), refresh()]);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void submitProfileSave());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setSavingProfile(false);
     }
   };
 
-  const handleRequestEmailChange = async (e: React.FormEvent) => {
+  const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    await submitProfileSave();
+  };
+
+  const submitRequestEmailChange = async () => {
     setEmailChangeBusy(true);
     try {
       await api.requestEmailChange(newEmailInput);
@@ -298,10 +305,19 @@ export function SettingsPage() {
       toastManager.add({ title: t("settings.emailChangeSentMsg"), type: "success" });
       await loadMe();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void submitRequestEmailChange());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setEmailChangeBusy(false);
     }
+  };
+
+  const handleRequestEmailChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitRequestEmailChange();
   };
 
   const handleResendEmailChange = async () => {
@@ -311,14 +327,17 @@ export function SettingsPage() {
       await api.requestEmailChange(me.pending_email);
       toastManager.add({ title: t("settings.emailChangeSentMsg"), type: "success" });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleResendEmailChange());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setEmailChangeBusy(false);
     }
   };
 
-  const handleConfirmEmailChange = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitConfirmEmailChange = async () => {
     if (!me?.pending_email) return;
     setEmailChangeBusy(true);
     try {
@@ -328,10 +347,19 @@ export function SettingsPage() {
       toastManager.add({ title: t("settings.emailChangeSuccessMsg"), type: "success" });
       await Promise.all([loadMe(), refresh()]);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void submitConfirmEmailChange());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setEmailChangeBusy(false);
     }
+  };
+
+  const handleConfirmEmailChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitConfirmEmailChange();
   };
 
   const handleCancelEmailChange = async () => {

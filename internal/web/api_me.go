@@ -111,7 +111,7 @@ func (s *Server) handleAPIMeReauth(w http.ResponseWriter, r *http.Request, sess 
 	})
 }
 
-func (s *Server) handleAPIMeProfilePatch(w http.ResponseWriter, r *http.Request, _ *store.Session, user *store.User) {
+func (s *Server) handleAPIMeProfilePatch(w http.ResponseWriter, r *http.Request, sess *store.Session, user *store.User) {
 	var body struct {
 		Email string `json:"email"`
 		Name  string `json:"name"`
@@ -127,13 +127,22 @@ func (s *Server) handleAPIMeProfilePatch(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	emailChanged := !strings.EqualFold(strings.TrimSpace(oldEmail), normEmail)
-	if emailChanged && s.Auth.EmailVerificationEnabled(ctx) {
-		if existing, err := s.Store.GetUserByEmail(ctx, normEmail); err == nil && existing.ID != user.ID {
-			s.writeDomainError(w, auth.ErrEmailExists)
+	if emailChanged {
+		if !s.requirePrivileged(w, sess) {
 			return
 		}
-		s.writeDomainError(w, auth.ErrEmailChangeVerifyRequired)
-		return
+		if !s.Auth.IsAdmin(ctx, user) && s.Auth.IsReservedAdminEmail(normEmail) {
+			s.writeDomainError(w, auth.ErrReservedAdminEmail)
+			return
+		}
+		if s.Auth.EmailVerificationEnabled(ctx) {
+			if existing, err := s.Store.GetUserByEmail(ctx, normEmail); err == nil && existing.ID != user.ID {
+				s.writeDomainError(w, auth.ErrEmailExists)
+				return
+			}
+			s.writeDomainError(w, auth.ErrEmailChangeVerifyRequired)
+			return
+		}
 	}
 	if err := s.Auth.UpdateProfile(ctx, user, body.Email, body.Name, user.Picture, true); err != nil {
 		s.writeDomainError(w, err)
@@ -364,14 +373,14 @@ func (s *Server) handleAPIMeReauthWebAuthnFinish(w http.ResponseWriter, r *http.
 	})
 }
 
-func (s *Server) handleAPIMeEmailChangeRequest(w http.ResponseWriter, r *http.Request, _ *store.Session, user *store.User) {
+func (s *Server) handleAPIMeEmailChangeRequest(w http.ResponseWriter, r *http.Request, sess *store.Session, user *store.User) {
 	var body struct {
 		Email string `json:"email"`
 	}
 	if !s.decodeJSONBody(w, r, 8<<10, &body) {
 		return
 	}
-	pending, err := s.Auth.RequestEmailChange(r.Context(), user, body.Email, s.clientIP(r))
+	pending, err := s.Auth.RequestEmailChange(r.Context(), sess, user, body.Email, s.clientIP(r))
 	if err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -383,7 +392,7 @@ func (s *Server) handleAPIMeEmailChangeRequest(w http.ResponseWriter, r *http.Re
 	})
 }
 
-func (s *Server) handleAPIMeEmailChangeConfirm(w http.ResponseWriter, r *http.Request, _ *store.Session, user *store.User) {
+func (s *Server) handleAPIMeEmailChangeConfirm(w http.ResponseWriter, r *http.Request, sess *store.Session, user *store.User) {
 	var body struct {
 		Email string `json:"email"`
 		Code  string `json:"code"`
@@ -391,7 +400,7 @@ func (s *Server) handleAPIMeEmailChangeConfirm(w http.ResponseWriter, r *http.Re
 	if !s.decodeJSONBody(w, r, 8<<10, &body) {
 		return
 	}
-	if err := s.Auth.ConfirmEmailChange(r.Context(), user, body.Email, body.Code); err != nil {
+	if err := s.Auth.ConfirmEmailChange(r.Context(), sess, user, body.Email, body.Code); err != nil {
 		s.writeDomainError(w, err)
 		return
 	}

@@ -64,6 +64,7 @@ var (
 	ErrInvalidRole               = errors.New("角色值仅支持 user 或 admin。")
 	ErrOwnerProtected            = errors.New("站点所有者不可取消管理员权限。")
 	ErrOwnerRequired             = errors.New("仅站点所有者可执行此操作。")
+	ErrReservedAdminEmail        = errors.New("该邮箱受管理员策略保留，无法直接更换。")
 	ErrEmailUnchanged            = errors.New("新邮箱与当前邮箱相同。")
 	ErrEmailChangeVerifyRequired = errors.New("当前站点已开启邮箱验证，请先验证新邮箱后再更换。")
 	ErrInvitationInvalid         = errors.New("邀请链接无效、已过期或已达使用次数上限。")
@@ -124,7 +125,7 @@ func (s *Service) ReconcileOwner(ctx context.Context) {
 		if earliest == nil || u.CreatedAt.Before(earliest.CreatedAt) {
 			earliest = u
 		}
-		if s.Cfg.AdminEmails[strings.ToLower(u.Email)] {
+		if s.IsEnvAdmin(u) {
 			if earliestAdmin == nil || u.CreatedAt.Before(earliestAdmin.CreatedAt) {
 				earliestAdmin = u
 			}
@@ -168,6 +169,20 @@ func (s *Service) IsOwner(ctx context.Context, u *store.User) bool {
 	return err == nil && ownerID != "" && ownerID == u.ID
 }
 
+// IsReservedAdminEmail reports whether email is listed in ADMIN_EMAILS.
+func (s *Service) IsReservedAdminEmail(email string) bool {
+	return s.Cfg.AdminEmails[strings.ToLower(strings.TrimSpace(email))]
+}
+
+// IsEnvAdmin reports whether u matches ADMIN_EMAILS with a verified email address.
+// Unverified emails are never trusted for ADMIN_EMAILS privilege elevation.
+func (s *Service) IsEnvAdmin(u *store.User) bool {
+	if u == nil || u.EmailVerifiedAt == nil {
+		return false
+	}
+	return s.IsReservedAdminEmail(u.Email)
+}
+
 func (s *Service) IsAdmin(ctx context.Context, u *store.User) bool {
 	if u == nil {
 		return false
@@ -175,7 +190,7 @@ func (s *Service) IsAdmin(ctx context.Context, u *store.User) bool {
 	if s.IsOwner(ctx, u) || u.Role == "admin" {
 		return true
 	}
-	return s.Cfg.AdminEmails[strings.ToLower(strings.TrimSpace(u.Email))]
+	return s.IsEnvAdmin(u)
 }
 
 func (s *Service) AdminSetUserRole(ctx context.Context, targetUserID, role string) error {
@@ -694,7 +709,10 @@ func (s *Service) PendingEmailChange(ctx context.Context, userID string) string 
 	return c.Email
 }
 
-func (s *Service) RequestEmailChange(ctx context.Context, u *store.User, newEmail, ip string) (string, error) {
+func (s *Service) RequestEmailChange(ctx context.Context, sess *store.Session, u *store.User, newEmail, ip string) (string, error) {
+	if !s.IsPrivileged(sess) {
+		return "", ErrPrivilegedRequired
+	}
 	if !s.Limiter.Allow("emailchg:ip:"+ip, 10, 15*time.Minute) ||
 		!s.Limiter.Allow("emailchg:user:"+u.ID, 5, 15*time.Minute) {
 		return "", ErrRateLimited
@@ -705,6 +723,9 @@ func (s *Service) RequestEmailChange(ctx context.Context, u *store.User, newEmai
 	}
 	if strings.EqualFold(normEmail, u.Email) {
 		return "", ErrEmailUnchanged
+	}
+	if !s.IsAdmin(ctx, u) && s.IsReservedAdminEmail(normEmail) {
+		return "", ErrReservedAdminEmail
 	}
 	if existing, err := s.Store.GetUserByEmail(ctx, normEmail); err == nil && existing.ID != u.ID {
 		return "", ErrEmailExists
@@ -735,10 +756,16 @@ func (s *Service) RequestEmailChange(ctx context.Context, u *store.User, newEmai
 	return normEmail, nil
 }
 
-func (s *Service) ConfirmEmailChange(ctx context.Context, u *store.User, newEmail, code string) error {
+func (s *Service) ConfirmEmailChange(ctx context.Context, sess *store.Session, u *store.User, newEmail, code string) error {
+	if !s.IsPrivileged(sess) {
+		return ErrPrivilegedRequired
+	}
 	normEmail, err := ValidateEmail(newEmail)
 	if err != nil {
 		return err
+	}
+	if !s.IsAdmin(ctx, u) && s.IsReservedAdminEmail(normEmail) {
+		return ErrReservedAdminEmail
 	}
 	verifiedUser, err := s.verifyOneTimeCode(ctx, "email_change", normEmail, code)
 	if err != nil {

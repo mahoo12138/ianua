@@ -195,3 +195,133 @@ func TestSecurityItem1OwnerIsolationAndAdminReauth(t *testing.T) {
 		t.Fatalf("owner transfer after reauth = %d %s", okTx.Code, okTx.Body.String())
 	}
 }
+
+// TestSecurityItem2EmailChangeReauthAndAdminEmailsGuard verifies audit item #2:
+// - Changing email via PATCH /api/v1/me/profile or email-change endpoints requires IsPrivileged(sess).
+// - Regular users cannot change their email to an address in ADMIN_EMAILS.
+// - Unverified accounts matching ADMIN_EMAILS do NOT gain admin privileges.
+func TestSecurityItem2EmailChangeReauthAndAdminEmailsGuard(t *testing.T) {
+	h := newWebHarness(t, false)
+	ctx := context.Background()
+
+	// Configure ADMIN_EMAILS with a not-yet-registered email address.
+	h.cfg.AdminEmails = map[string]bool{"boss@example.com": true}
+
+	// Register bootstrap owner first.
+	reg1 := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, reg1.Body.String())},
+		"email":    {"owner@example.com"},
+		"name":     {"Owner"},
+		"password": {"OwnerPass123!"},
+	}, nil)
+
+	// 1. Even if an attacker directly registers using boss@example.com while EMAIL_VERIFICATION_ENABLED=false,
+	//    their email is unverified (EmailVerifiedAt == nil), so IsAdmin MUST be false!
+	h.cookies = map[string]*http.Cookie{}
+	regBoss := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, regBoss.Body.String())},
+		"email":    {"boss@example.com"},
+		"name":     {"Fake Boss"},
+		"password": {"FakeBoss123!"},
+	}, nil)
+	dashDenied := h.do(http.MethodGet, "/api/v1/admin/dashboard", nil, nil)
+	if dashDenied.Code != http.StatusForbidden {
+		t.Fatalf("unverified ADMIN_EMAILS user accessed admin dashboard: %d %s", dashDenied.Code, dashDenied.Body.String())
+	}
+
+	// 2. Register a regular user and try to switch email to another ADMIN_EMAILS address.
+	h.cfg.AdminEmails["ceo@example.com"] = true
+	h.cookies = map[string]*http.Cookie{}
+	regUser := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, regUser.Body.String())},
+		"email":    {"alice@example.com"},
+		"name":     {"Alice"},
+		"password": {"AlicePass123!"},
+	}, nil)
+	alice, err := h.st.GetUserByEmail(ctx, "alice@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceCSRF := h.bootstrapCSRF(t)
+
+	// Attempting to change email to reserved ADMIN_EMAILS address must be blocked even while privileged.
+	escResp := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "ceo@example.com",
+		"name":  "Alice",
+	}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if escResp.Code != http.StatusForbidden || decodeAPIError(t, escResp) != "reserved_admin_email" {
+		t.Fatalf("profile patch to ADMIN_EMAILS = %d %s, want 403 reserved_admin_email", escResp.Code, escResp.Body.String())
+	}
+
+	// Expire Alice's privileged window.
+	sessList, err := h.st.ListActiveSessionsByUser(ctx, alice.ID)
+	if err != nil || len(sessList) == 0 {
+		t.Fatal("missing alice session")
+	}
+	staleAt := time.Now().UTC().Add(-(auth.PrivilegedWindow + 5*time.Minute))
+	_ = h.st.UpdateSessionReauth(ctx, sessList[0].ID, staleAt)
+
+	// Changing display name WITHOUT changing email still succeeds without reauth.
+	nameOnly := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "alice@example.com",
+		"name":  "Alice Updated",
+	}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if nameOnly.Code != http.StatusOK {
+		t.Fatalf("name-only profile patch with stale privileged window = %d %s", nameOnly.Code, nameOnly.Body.String())
+	}
+
+	// Changing email via PATCH /api/v1/me/profile requires reauth.
+	staleEmail := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "alice2@example.com",
+		"name":  "Alice Updated",
+	}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if staleEmail.Code != http.StatusForbidden || decodeAPIError(t, staleEmail) != "reauth_required" {
+		t.Fatalf("stale profile email change = %d %s, want 403 reauth_required", staleEmail.Code, staleEmail.Body.String())
+	}
+
+	// Requesting verified email change also requires reauth.
+	staleReq := h.doJSON(http.MethodPost, "/api/v1/me/email-change/request", map[string]any{
+		"email": "alice2@example.com",
+	}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if staleReq.Code != http.StatusForbidden || decodeAPIError(t, staleReq) != "reauth_required" {
+		t.Fatalf("stale email-change request = %d %s, want 403 reauth_required", staleReq.Code, staleReq.Body.String())
+	}
+
+	// Confirming email change also requires reauth.
+	staleConf := h.doJSON(http.MethodPost, "/api/v1/me/email-change/confirm", map[string]any{
+		"email": "alice2@example.com",
+		"code":  "123456",
+	}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if staleConf.Code != http.StatusForbidden || decodeAPIError(t, staleConf) != "reauth_required" {
+		t.Fatalf("stale email-change confirm = %d %s, want 403 reauth_required", staleConf.Code, staleConf.Body.String())
+	}
+
+	// After reauth, Alice can change to a normal (non-ADMIN_EMAILS) email.
+	reauthResp := h.doJSON(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "AlicePass123!"}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if reauthResp.Code != http.StatusOK {
+		t.Fatalf("reauth = %d %s", reauthResp.Code, reauthResp.Body.String())
+	}
+	okEmail := h.doJSON(http.MethodPatch, "/api/v1/me/profile", map[string]any{
+		"email": "alice2@example.com",
+		"name":  "Alice Updated",
+	}, map[string]string{"X-CSRF-Token": aliceCSRF})
+	if okEmail.Code != http.StatusOK {
+		t.Fatalf("profile email change after reauth = %d %s", okEmail.Code, okEmail.Body.String())
+	}
+
+	// Once boss@example.com IS verified, ADMIN_EMAILS grants admin access as intended.
+	bossUser, err := h.st.GetUserByEmail(ctx, "boss@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.MarkEmailVerified(ctx, bossUser.ID); err != nil {
+		t.Fatal(err)
+	}
+	bossLoaded, _ := h.st.GetUserByID(ctx, bossUser.ID)
+	if !h.srv.Auth.IsAdmin(ctx, bossLoaded) {
+		t.Fatal("verified ADMIN_EMAILS user should be admin")
+	}
+}

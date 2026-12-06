@@ -353,22 +353,30 @@ func TestRolesSlidingSessionsEmailChangeAndInvite(t *testing.T) {
 		t.Fatalf("expected ErrNotFound after idle timeout, got %v", err)
 	}
 
-	// 3. Verified email change keeps old email until OTP code confirmed
-	if _, err := svc.RequestEmailChange(ctx, bobLoaded, "bob-new@example.com", "10.0.0.3"); err != nil && err.Error() != "SMTP 未配置" {
+	// 3. Verified email change requires privileged session and keeps old email until OTP code confirmed
+	staleSess := &store.Session{ReauthenticatedAt: now.Add(-PrivilegedWindow - time.Minute)}
+	if _, err := svc.RequestEmailChange(ctx, staleSess, bobLoaded, "bob-new@example.com", "10.0.0.3"); !errors.Is(err, ErrPrivilegedRequired) {
+		t.Fatalf("stale RequestEmailChange = %v, want ErrPrivilegedRequired", err)
+	}
+	privSess := &store.Session{ReauthenticatedAt: now}
+	if _, err := svc.RequestEmailChange(ctx, privSess, bobLoaded, "bob-new@example.com", "10.0.0.3"); err != nil && err.Error() != "SMTP 未配置" {
 		t.Fatalf("RequestEmailChange: %v", err)
 	}
 	code := mr.lastCode
 	if len(code) != 6 {
 		t.Fatalf("expected 6-digit code, got %q", code)
 	}
-	if err := svc.ConfirmEmailChange(ctx, bobLoaded, "bob-new@example.com", "000000"); !errors.Is(err, ErrInvalidCode) {
+	if err := svc.ConfirmEmailChange(ctx, staleSess, bobLoaded, "bob-new@example.com", code); !errors.Is(err, ErrPrivilegedRequired) {
+		t.Fatalf("stale ConfirmEmailChange = %v, want ErrPrivilegedRequired", err)
+	}
+	if err := svc.ConfirmEmailChange(ctx, privSess, bobLoaded, "bob-new@example.com", "000000"); !errors.Is(err, ErrInvalidCode) {
 		t.Fatalf("wrong email change code = %v, want ErrInvalidCode", err)
 	}
 	bobBefore, _ := svc.Store.GetUserByID(ctx, bobLoaded.ID)
 	if bobBefore.Email != "bob@example.com" {
 		t.Fatalf("old email should remain unchanged before confirmation, got %s", bobBefore.Email)
 	}
-	if err := svc.ConfirmEmailChange(ctx, bobLoaded, "bob-new@example.com", code); err != nil {
+	if err := svc.ConfirmEmailChange(ctx, privSess, bobLoaded, "bob-new@example.com", code); err != nil {
 		t.Fatalf("ConfirmEmailChange: %v", err)
 	}
 	bobAfter, _ := svc.Store.GetUserByID(ctx, bobLoaded.ID)

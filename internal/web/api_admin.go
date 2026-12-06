@@ -92,7 +92,7 @@ func (s *Server) toAPIAdminUser(r *http.Request, u *store.User, ownerID string) 
 		EmailVerified: u.EmailVerifiedAt != nil,
 		Credentials:   creds,
 		IsOwner:       isOwner,
-		IsAdmin:       isOwner || role == "admin" || s.Cfg.AdminEmails[strings.ToLower(u.Email)],
+		IsAdmin:       isOwner || role == "admin" || s.Auth.IsEnvAdmin(u),
 		CreatedAt:     u.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:     u.UpdatedAt.Format(time.RFC3339),
 	}
@@ -301,7 +301,7 @@ func (s *Server) handleAPIAdminUserDetail(w http.ResponseWriter, r *http.Request
 		"user":                  dto,
 		"avatar_upload_enabled": true,
 		"has_mfa":               s.Auth.HasMFA(ctx, u.ID),
-		"admin_via_env":         s.Cfg.AdminEmails[strings.ToLower(strings.TrimSpace(u.Email))],
+		"admin_via_env":         s.Auth.IsEnvAdmin(u),
 		"groups":                userGroupDTOs,
 		"all_groups":            allGroupDTOs,
 		"sessions":              sessList,
@@ -394,6 +394,10 @@ func (s *Server) handleAPIAdminUserPatch(w http.ResponseWriter, r *http.Request,
 	}
 	if normEmail, err := auth.ValidateEmail(body.Email); err == nil && !strings.EqualFold(strings.TrimSpace(target.Email), normEmail) {
 		if !s.requirePrivileged(w, sess) {
+			return
+		}
+		if s.Auth.IsReservedAdminEmail(normEmail) && !s.Auth.IsOwner(ctx, actor) {
+			s.writeDomainError(w, auth.ErrOwnerRequired)
 			return
 		}
 	}

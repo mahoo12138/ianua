@@ -107,6 +107,8 @@ func mapDomainError(err error) (status int, code, msg string) {
 		return http.StatusBadRequest, "owner_protected", err.Error()
 	case errors.Is(err, auth.ErrOwnerRequired):
 		return http.StatusForbidden, "owner_required", err.Error()
+	case errors.Is(err, auth.ErrReservedAdminEmail):
+		return http.StatusForbidden, "reserved_admin_email", err.Error()
 	case errors.Is(err, auth.ErrEmailUnchanged):
 		return http.StatusBadRequest, "email_unchanged", err.Error()
 	case errors.Is(err, auth.ErrEmailChangeVerifyRequired):
