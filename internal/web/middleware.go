@@ -80,9 +80,6 @@ func (s *Server) buildCSPHeader(nonce string) string {
 	connectSrc := "connect-src 'self'"
 	workerSrc := "worker-src 'self' blob:"
 	if s.Captcha != nil && s.Captcha.Enabled() {
-		if capOrigin := originOf(s.Captcha.GetPublicURL()); capOrigin != "" && !strings.EqualFold(capOrigin, originOf(s.Cfg.PublicBaseURL)) {
-			connectSrc += " " + capOrigin
-		}
 		workerSrc += " data:"
 	}
 	return strings.Join([]string{
@@ -645,6 +642,11 @@ func (s *Server) handleBrandingCSS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, kind string) *ui.PageData {
 	ctx := r.Context()
 	b := s.branding(ctx)
+	captchaEnabled := s.Captcha != nil && s.Captcha.Enabled()
+	captchaChallenge := ""
+	if captchaEnabled {
+		captchaChallenge = s.Cfg.BasePath + "/api/v1/auth/captcha/challenge"
+	}
 	return &ui.PageData{
 		Title:                    title,
 		Kind:                     kind,
@@ -657,8 +659,8 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, kind
 		RegistrationEnabled:      s.Auth.RegistrationEnabled(ctx),
 		EmailVerificationEnabled: s.Auth.EmailVerificationEnabled(ctx),
 		EmailLoginEnabled:        s.Auth.EmailLoginEnabled(ctx),
-		CaptchaEnabled:           s.Captcha.Enabled(),
-		CaptchaChallenge:         s.Captcha.ChallengeURL(),
+		CaptchaEnabled:           captchaEnabled,
+		CaptchaChallenge:         captchaChallenge,
 		Theme:                    s.pickTheme(w, r, ""),
 	}
 }

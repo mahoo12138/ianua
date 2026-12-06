@@ -872,3 +872,25 @@ func (s *Server) handleAPIAuthLogout(w http.ResponseWriter, r *http.Request) {
 		"csrf_token": csrf,
 	})
 }
+
+// handleAPIAuthCaptchaChallenge proxies ALTCHA PoW challenge requests to GateCHA server-side
+// so GATECHA_API_KEY is never leaked to browsers or templates.
+func (s *Server) handleAPIAuthCaptchaChallenge(w http.ResponseWriter, r *http.Request) {
+	if s.Captcha == nil || !s.Captcha.Enabled() {
+		s.writeAPIError(w, http.StatusNotFound, "captcha_disabled", "当前站点未启用人机验证。")
+		return
+	}
+	if !s.Auth.Limiter.Allow("captcha:ip:"+s.clientIP(r), 60, 15*time.Minute) {
+		s.writeDomainError(w, auth.ErrRateLimited)
+		return
+	}
+	raw, err := s.Captcha.FetchChallenge(r.Context())
+	if err != nil {
+		s.writeAPIError(w, http.StatusServiceUnavailable, "captcha_unavailable", "验证服务暂时不可用，请稍后重试。")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}

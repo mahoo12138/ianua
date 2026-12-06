@@ -76,58 +76,66 @@ func (v *Verifier) GetPublicURL() string {
 	return publicURL
 }
 
-func (v *Verifier) Enabled() bool {
-	apiKey, publicURL, internalURL, _ := v.snapshot()
-	return v != nil && apiKey != "" && publicURL != "" && internalURL != ""
-}
-
-func (v *Verifier) ChallengeURL() string {
-	apiKey, publicURL, internalURL, _ := v.snapshot()
-	if apiKey == "" || publicURL == "" || internalURL == "" {
-		return ""
-	}
-	return publicURL + "/api/v1/challenge?apiKey=" + url.QueryEscape(apiKey)
-}
-
-// TestConnection checks GateCHA reachability and API key validity against InternalURL.
-func (v *Verifier) TestConnection(ctx context.Context) error {
+func (v *Verifier) endpointBase() (apiKey, baseURL string, hc *http.Client) {
 	apiKey, publicURL, internalURL, hc := v.snapshot()
-	if apiKey == "" || publicURL == "" || internalURL == "" {
-		return errors.New("GateCHA 未配置完整（需要 API Key、公网地址与内网地址）")
+	baseURL = internalURL
+	if baseURL == "" {
+		baseURL = publicURL
 	}
-	u := internalURL + "/api/v1/challenge?apiKey=" + url.QueryEscape(apiKey)
+	return apiKey, baseURL, hc
+}
+
+func (v *Verifier) Enabled() bool {
+	apiKey, baseURL, _ := v.endpointBase()
+	return v != nil && apiKey != "" && baseURL != ""
+}
+
+// FetchChallenge retrieves an ALTCHA PoW challenge from GateCHA server-side so
+// GATECHA_API_KEY is never exposed to browsers or HTML templates.
+func (v *Verifier) FetchChallenge(ctx context.Context) ([]byte, error) {
+	apiKey, baseURL, hc := v.endpointBase()
+	if apiKey == "" || baseURL == "" {
+		return nil, errors.New("GateCHA 未配置完整（需要 API Key 与服务地址）")
+	}
+	u := baseURL + "/api/v1/challenge?apiKey=" + url.QueryEscape(apiKey)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if hc == nil {
 		hc = safenet.DefaultPolicy().NewHTTPClient(15 * time.Second)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("连接 GateCHA 失败: %w", err)
+		return nil, fmt.Errorf("连接 GateCHA 失败: %w", err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 	if resp.StatusCode != http.StatusOK {
-		log.Printf("captcha: GateCHA 连通性检查异常 status=%d body=%s", resp.StatusCode, truncate(string(b), 120))
-		return &safenet.UpstreamStatusError{Service: "GateCHA", StatusCode: resp.StatusCode}
+		log.Printf("captcha: GateCHA 挑战请求异常 status=%d body=%s", resp.StatusCode, truncate(string(b), 120))
+		return nil, &safenet.UpstreamStatusError{Service: "GateCHA", StatusCode: resp.StatusCode}
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(b, &payload); err != nil {
-		return errors.New("GateCHA 响应格式无效")
+		return nil, errors.New("GateCHA 响应格式无效")
 	}
 	if _, ok := payload["challenge"]; !ok {
-		return errors.New("GateCHA 响应缺少 challenge 字段")
+		return nil, errors.New("GateCHA 响应缺少 challenge 字段")
 	}
-	return nil
+	return b, nil
+}
+
+// TestConnection checks GateCHA reachability and API key validity against InternalURL.
+func (v *Verifier) TestConnection(ctx context.Context) error {
+	_, err := v.FetchChallenge(ctx)
+	return err
 }
 
 // Verify checks the ALTCHA payload against GateCHA's verify endpoint.
 // Fails closed when payload is empty, verification fails, or GateCHA is unreachable.
 func (v *Verifier) Verify(payload string) error {
-	apiKey, publicURL, internalURL, hc := v.snapshot()
-	if apiKey == "" || publicURL == "" || internalURL == "" {
+	apiKey, baseURL, hc := v.endpointBase()
+	if apiKey == "" || baseURL == "" {
 		return nil
 	}
 	if strings.TrimSpace(payload) == "" {
@@ -137,7 +145,7 @@ func (v *Verifier) Verify(payload string) error {
 	if err != nil {
 		return ErrCaptchaUnavailable
 	}
-	u := internalURL + "/api/v1/verify?apiKey=" + url.QueryEscape(apiKey)
+	u := baseURL + "/api/v1/verify?apiKey=" + url.QueryEscape(apiKey)
 	req, err := http.NewRequest(http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return ErrCaptchaUnavailable

@@ -919,3 +919,47 @@ func TestSecurityItem10TransportCookiesAndCSRFBinding(t *testing.T) {
 		t.Fatalf("HTTP mode should issue unprefixed non-Secure %s cookie, got %+v", CSRFCookie, httpBoot.Result().Cookies())
 	}
 }
+
+// TestSecurityItem12GatechaProxyHidesAPIKey verifies audit item #12:
+// - Auth pages and /api/v1/auth/flow never expose GATECHA_API_KEY or third-party GateCHA URLs.
+// - GET /api/v1/auth/captcha/challenge proxies challenges server-side and enforces per-IP rate limiting.
+func TestSecurityItem12GatechaProxyHidesAPIKey(t *testing.T) {
+	h := newWebHarness(t, true)
+
+	for _, ep := range []string{"/login", "/registration", "/recovery", "/api/v1/auth/flow?kind=login"} {
+		rr := h.do(http.MethodGet, ep, nil, nil)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", ep, rr.Code)
+		}
+		body := rr.Body.String()
+		if strings.Contains(body, "gk_test") {
+			t.Fatalf("GET %s leaked GateCHA API key", ep)
+		}
+		if strings.Contains(body, "cap.example.com") {
+			t.Fatalf("GET %s should not expose external GateCHA public URL directly", ep)
+		}
+		if !strings.Contains(body, "/api/v1/auth/captcha/challenge") {
+			t.Fatalf("GET %s missing backend proxy challenge URL", ep)
+		}
+	}
+
+	// Proxy returns valid challenge JSON without leaking API key.
+	chRR := h.do(http.MethodGet, "/api/v1/auth/captcha/challenge", nil, nil)
+	if chRR.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/auth/captcha/challenge = %d %s", chRR.Code, chRR.Body.String())
+	}
+	if !strings.Contains(chRR.Body.String(), `"challenge":"deadbeef"`) || strings.Contains(chRR.Body.String(), "gk_test") {
+		t.Fatalf("unexpected proxied challenge payload: %s", chRR.Body.String())
+	}
+
+	// Exhaust 60/15m IP rate limit (1 already used above -> 59 more succeed, 61st returns 429).
+	for i := 0; i < 59; i++ {
+		if rr := h.do(http.MethodGet, "/api/v1/auth/captcha/challenge", nil, nil); rr.Code != http.StatusOK {
+			t.Fatalf("challenge attempt %d = %d, want 200", i+2, rr.Code)
+		}
+	}
+	rlRR := h.do(http.MethodGet, "/api/v1/auth/captcha/challenge", nil, nil)
+	if rlRR.Code != http.StatusTooManyRequests || decodeAPIError(t, rlRR) != "rate_limited" {
+		t.Fatalf("61st challenge request = %d %s, want 429 rate_limited", rlRR.Code, rlRR.Body.String())
+	}
+}

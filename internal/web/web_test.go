@@ -126,6 +126,14 @@ func newWebHarness(t *testing.T, enableCaptcha bool) *webHarness {
 		capVerifier = captcha.New("gk_test", "https://cap.example.com", "http://gatecha.internal")
 		capVerifier.HTTPClient = &http.Client{
 			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/api/v1/challenge" {
+					b := `{"algorithm":"SHA-256","challenge":"deadbeef","maxnumber":10000,"salt":"s1","signature":"sig1"}`
+					return &http.Response{
+						StatusCode: 200,
+						Body:       io.NopCloser(strings.NewReader(b)),
+						Header:     make(http.Header),
+					}, nil
+				}
 				var body struct {
 					Payload string `json:"payload"`
 				}
@@ -2244,9 +2252,13 @@ func TestBrandingThemeImportExportAndStrictCSP(t *testing.T) {
 		strings.Contains(csp, "script-src 'self'") ||
 		strings.Contains(csp, "'unsafe-eval'") ||
 		strings.Contains(strings.Split(csp, "style-src")[0], "'unsafe-inline'") ||
-		!strings.Contains(csp, "connect-src 'self' https://cap.example.com") ||
+		!strings.Contains(csp, "connect-src 'self';") ||
+		strings.Contains(csp, "cap.example.com") ||
 		!strings.Contains(csp, "worker-src 'self' blob: data:") {
 		t.Fatalf("unexpected Strict CSP header: %q", csp)
+	}
+	if strings.Contains(loginRR.Body.String(), "gk_test") {
+		t.Fatalf("login HTML must never leak GateCHA API key")
 	}
 	if !strings.Contains(loginRR.Body.String(), `nonce="`+nm[1]+`"`) {
 		t.Fatalf("login page scripts missing CSP nonce attribute")

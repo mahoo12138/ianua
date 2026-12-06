@@ -49,6 +49,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Auth-flow JSON API v1 (Headless themes / SDK / SPA clients)
 	uiMux.HandleFunc("GET /api/v1/auth/flow", s.handleAPIAuthFlow)
+	uiMux.HandleFunc("GET /api/v1/auth/captcha/challenge", s.handleAPIAuthCaptchaChallenge)
 	uiMux.HandleFunc("POST /api/v1/auth/login", s.apiPublicMutation(s.handleAPIAuthLogin))
 	uiMux.HandleFunc("POST /api/v1/auth/email-login/request", s.apiPublicMutation(s.handleAPIAuthEmailLoginRequest))
 	uiMux.HandleFunc("POST /api/v1/auth/email-login/confirm", s.apiPublicMutation(s.handleAPIAuthEmailLoginConfirm))
