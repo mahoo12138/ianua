@@ -353,7 +353,7 @@ func (s *Server) handleAPIAuthLogin(w http.ResponseWriter, r *http.Request) {
 			s.writeAPIError(w, http.StatusUnauthorized, "unauthenticated", "登录会话已失效，请重新登录。")
 			return
 		}
-		if err := s.Auth.ReauthenticatePassword(ctx, sess, user, body.Password); err != nil {
+		if err := s.Auth.ReauthenticatePassword(ctx, sess, user, body.Password, s.clientIP(r)); err != nil {
 			s.audit(r, user, "auth.reauth", "failure", "user", user.ID, map[string]any{"err": err.Error()})
 			s.writeDomainError(w, err)
 			return

@@ -632,3 +632,70 @@ func TestSecurityItem5ClientIPProxyTrust(t *testing.T) {
 		t.Fatalf("trusted X-Real-IP clientIP = %q, want 203.0.113.77", got)
 	}
 }
+
+// TestSecurityItem7ReauthAndChangePasswordRateLimit verifies audit item #7:
+// - All reauth entrypoints (/api/v1/auth/login reauth:true, /login reauth=1, /api/v1/me/reauth)
+//   share the unified rate limit inside Service.ReauthenticatePassword.
+// - POST /api/v1/me/password is also rate-limited against current-password brute force.
+func TestSecurityItem7ReauthAndChangePasswordRateLimit(t *testing.T) {
+	h := newWebHarness(t, false)
+	csrf := h.bootstrapCSRF(t)
+
+	reg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "victim@example.com",
+		"name":     "Victim",
+		"password": "RealPassword123!",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("reg = %d %s", reg.Code, reg.Body.String())
+	}
+	userCSRF := h.bootstrapCSRF(t)
+
+	// 1. Exhaust 10 attempts via POST /api/v1/auth/login with reauth:true (previously unlimited!).
+	for i := 0; i < 10; i++ {
+		rr := h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
+			"reauth":   true,
+			"password": "WrongGuessPassword1!",
+		}, map[string]string{"X-CSRF-Token": userCSRF})
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("attempt %d: got %d %s, want 400", i+1, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 11th attempt via JSON /api/v1/auth/login must return 429 rate_limited.
+	rlJSON := h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"reauth":   true,
+		"password": "RealPassword123!",
+	}, map[string]string{"X-CSRF-Token": userCSRF})
+	if rlJSON.Code != http.StatusTooManyRequests || decodeAPIError(t, rlJSON) != "rate_limited" {
+		t.Fatalf("11th JSON reauth = %d %s, want 429 rate_limited", rlJSON.Code, rlJSON.Body.String())
+	}
+
+	// SSR POST /login with reauth=1 must ALSO be rate-limited immediately (shared bucket).
+	ssrRR := h.do(http.MethodPost, "/login", url.Values{
+		"csrf":     {userCSRF},
+		"reauth":   {"1"},
+		"password": {"RealPassword123!"},
+	}, nil)
+	if !strings.Contains(ssrRR.Body.String(), auth.ErrRateLimited.Error()) {
+		t.Fatalf("SSR reauth should show rate limit error, got %d %s", ssrRR.Code, ssrRR.Body.String())
+	}
+
+	// 2. POST /api/v1/me/password must also enforce rate limiting on current_password guesses.
+	for i := 0; i < 10; i++ {
+		rr := h.doJSON(http.MethodPost, "/api/v1/me/password", map[string]any{
+			"current_password": "WrongCurrent123!",
+			"new_password":     "NewStrongPass456!",
+		}, map[string]string{"X-CSRF-Token": userCSRF})
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("pwchg attempt %d: got %d %s, want 400", i+1, rr.Code, rr.Body.String())
+		}
+	}
+	rlPW := h.doJSON(http.MethodPost, "/api/v1/me/password", map[string]any{
+		"current_password": "RealPassword123!",
+		"new_password":     "NewStrongPass456!",
+	}, map[string]string{"X-CSRF-Token": userCSRF})
+	if rlPW.Code != http.StatusTooManyRequests || decodeAPIError(t, rlPW) != "rate_limited" {
+		t.Fatalf("11th password change = %d %s, want 429 rate_limited", rlPW.Code, rlPW.Body.String())
+	}
+}

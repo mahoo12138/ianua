@@ -272,7 +272,7 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, s.Cfg.UIURL("/login"), http.StatusSeeOther)
 			return
 		}
-		if err := s.Auth.ReauthenticatePassword(ctx, sess, user, password); err != nil {
+		if err := s.Auth.ReauthenticatePassword(ctx, sess, user, password, s.clientIP(r)); err != nil {
 			s.audit(r, user, "auth.reauth", "failure", "user", user.ID, map[string]any{"err": err.Error()})
 			if errors.Is(err, icrypto.ErrArgon2Busy) {
 				w.Header().Set("Retry-After", "5")

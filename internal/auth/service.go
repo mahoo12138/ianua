@@ -569,7 +569,11 @@ func (s *Service) PrivilegedUntil(sess *store.Session) time.Time {
 	return sess.ReauthenticatedAt.Add(PrivilegedWindow).UTC()
 }
 
-func (s *Service) ReauthenticatePassword(ctx context.Context, sess *store.Session, u *store.User, password string) error {
+func (s *Service) ReauthenticatePassword(ctx context.Context, sess *store.Session, u *store.User, password, ip string) error {
+	if !s.Limiter.Allow("reauth:ip:"+ip, 30, 15*time.Minute) ||
+		!s.Limiter.Allow("reauth:user:"+u.ID, 10, 15*time.Minute) {
+		return ErrRateLimited
+	}
 	if u.PasswordHash == "" {
 		return ErrInvalidCredentials
 	}
@@ -628,6 +632,10 @@ func (s *Service) UpdateProfile(ctx context.Context, u *store.User, email, name,
 }
 
 func (s *Service) ChangePassword(ctx context.Context, sess *store.Session, u *store.User, currentPassword, newPassword, ip, ua string) (*store.Session, string, error) {
+	if !s.Limiter.Allow("pwchg:ip:"+ip, 30, 15*time.Minute) ||
+		!s.Limiter.Allow("pwchg:user:"+u.ID, 10, 15*time.Minute) {
+		return nil, "", ErrRateLimited
+	}
 	if u.PasswordHash != "" {
 		ok, err := icrypto.VerifyPasswordContext(ctx, currentPassword, u.PasswordHash)
 		if err != nil {

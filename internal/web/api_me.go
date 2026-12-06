@@ -84,11 +84,6 @@ func (s *Server) handleAPIMeGet(w http.ResponseWriter, r *http.Request, sess *st
 }
 
 func (s *Server) handleAPIMeReauth(w http.ResponseWriter, r *http.Request, sess *store.Session, user *store.User) {
-	if !s.Auth.Limiter.Allow("reauth:ip:"+s.clientIP(r), 30, 15*time.Minute) ||
-		!s.Auth.Limiter.Allow("reauth:user:"+user.ID, 10, 15*time.Minute) {
-		s.writeAPIError(w, http.StatusTooManyRequests, "rate_limited", auth.ErrRateLimited.Error())
-		return
-	}
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -99,7 +94,7 @@ func (s *Server) handleAPIMeReauth(w http.ResponseWriter, r *http.Request, sess 
 		s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "请输入当前密码。")
 		return
 	}
-	if err := s.Auth.ReauthenticatePassword(r.Context(), sess, user, body.Password); err != nil {
+	if err := s.Auth.ReauthenticatePassword(r.Context(), sess, user, body.Password, s.clientIP(r)); err != nil {
 		s.audit(r, user, "auth.reauth", "failure", "user", user.ID, map[string]any{"err": err.Error()})
 		s.writeDomainError(w, err)
 		return
