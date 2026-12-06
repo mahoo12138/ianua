@@ -591,6 +591,7 @@ export const zhCN = {
     not_found: "请求的资源不存在。",
     method_not_allowed: "不支持的请求方法。",
     rate_limited: "操作过于频繁，请稍后再试。",
+    service_busy: "认证服务当前较繁忙，请稍后重试。",
     invalid_request: "请求格式无效。",
     invalid_credentials: "邮箱或密码不正确。",
     current_password_invalid: "当前密码不正确。",

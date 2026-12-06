@@ -31,6 +31,7 @@
         captcha_unfinished: '人机验证未完成，请先完成验证。',
         captcha_failed: '人机验证未通过，请重试。',
         captcha_unavailable: '验证服务暂时不可用，请稍后重试。',
+        service_busy: '认证服务当前较繁忙，请稍后重试。',
         internal_error: '系统内部错误，请稍后重试。'
       }
     },
@@ -63,6 +64,7 @@
         captcha_unfinished: 'Please complete the human verification challenge.',
         captcha_failed: 'Human verification failed. Please retry.',
         captcha_unavailable: 'Verification service temporarily unavailable.',
+        service_busy: 'Authentication service is busy. Please try again shortly.',
         internal_error: 'Internal server error. Please try again.'
       }
     }

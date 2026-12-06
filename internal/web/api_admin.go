@@ -826,9 +826,9 @@ func (s *Server) handleAPIAdminClientsCreate(w http.ResponseWriter, r *http.Requ
 			s.writeAPIError(w, http.StatusInternalServerError, "internal_error", "生成密钥失败。")
 			return
 		}
-		hash, err := icrypto.HashPassword(sec)
+		hash, err := icrypto.HashPasswordContext(r.Context(), sec)
 		if err != nil {
-			s.writeAPIError(w, http.StatusInternalServerError, "internal_error", "生成密钥失败。")
+			s.writeDomainError(w, err)
 			return
 		}
 		rawSecret = sec
@@ -1012,9 +1012,9 @@ func (s *Server) handleAPIAdminClientSecretReset(w http.ResponseWriter, r *http.
 		s.writeAPIError(w, http.StatusInternalServerError, "internal_error", "生成密钥失败。")
 		return
 	}
-	hash, err := icrypto.HashPassword(sec)
+	hash, err := icrypto.HashPasswordContext(ctx, sec)
 	if err != nil {
-		s.writeAPIError(w, http.StatusInternalServerError, "internal_error", "生成密钥失败。")
+		s.writeDomainError(w, err)
 		return
 	}
 	c.ClientSecretHash = hash

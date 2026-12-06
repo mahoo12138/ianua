@@ -10,6 +10,7 @@ import (
 
 	"ianua/internal/auth"
 	"ianua/internal/captcha"
+	icrypto "ianua/internal/crypto"
 	"ianua/internal/store"
 )
 
@@ -51,6 +52,8 @@ func mapDomainError(err error) (status int, code, msg string) {
 	switch {
 	case errors.Is(err, auth.ErrRateLimited):
 		return http.StatusTooManyRequests, "rate_limited", err.Error()
+	case errors.Is(err, icrypto.ErrArgon2Busy):
+		return http.StatusServiceUnavailable, "service_busy", err.Error()
 	case errors.Is(err, auth.ErrPrivilegedRequired):
 		return http.StatusForbidden, "reauth_required", err.Error()
 	case errors.Is(err, auth.ErrInvalidCredentials):

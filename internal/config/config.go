@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	icrypto "ianua/internal/crypto"
@@ -60,6 +61,9 @@ type Config struct {
 
 	// Optional outbound allowlist CIDRs for self-hosted internal SMTP/S3/GateCHA services.
 	OutboundAllowCIDRs []netip.Prefix
+
+	// Maximum concurrent Argon2id password/secret hashes to bound memory usage.
+	Argon2MaxConcurrency int
 
 	// Optional WebAuthn Relying Party overrides (auto-derived from PublicBaseURL when empty).
 	WebAuthnRPID      string
@@ -115,6 +119,7 @@ func Load() (*Config, error) {
 		GatechaPublicURL:         strings.TrimRight(os.Getenv("GATECHA_PUBLIC_URL"), "/"),
 		GatechaInternalURL:       strings.TrimRight(os.Getenv("GATECHA_INTERNAL_URL"), "/"),
 		OutboundAllowCIDRs:       safenet.ParseCIDRList(os.Getenv("OUTBOUND_ALLOW_CIDRS")),
+		Argon2MaxConcurrency:     parseIntRange(os.Getenv("ARGON2_MAX_CONCURRENCY"), 2, 1, 32),
 		WebAuthnRPID:             strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID")),
 		WebAuthnRPOrigins:        splitCommaList(os.Getenv("WEBAUTHN_RP_ORIGINS")),
 		aeadKey:                  icrypto.DeriveKey(masterBytes, "ianua/aead-v1"),
@@ -222,6 +227,20 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func parseIntRange(v string, def, minVal, maxVal int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return def
+	}
+	if n < minVal {
+		return minVal
+	}
+	if n > maxVal {
+		return maxVal
+	}
+	return n
 }
 
 func parseBool(v string, def bool) bool {

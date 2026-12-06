@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ianua/internal/auth"
+	icrypto "ianua/internal/crypto"
 	"ianua/internal/store"
 	"ianua/internal/ui"
 )
@@ -273,6 +274,11 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.Auth.ReauthenticatePassword(ctx, sess, user, password); err != nil {
 			s.audit(r, user, "auth.reauth", "failure", "user", user.ID, map[string]any{"err": err.Error()})
+			if errors.Is(err, icrypto.ErrArgon2Busy) {
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
 			renderErr(err.Error())
 			return
 		}
@@ -288,6 +294,11 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 	res, err := s.Auth.LoginPasswordFor(ctx, email, password, s.clientIP(r), r.UserAgent(), returnTo, authReqID)
 	if err != nil {
 		s.audit(r, nil, "auth.login.password", "failure", "user", "", map[string]any{"email": strings.TrimSpace(email), "err": err.Error()})
+		if errors.Is(err, icrypto.ErrArgon2Busy) {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		renderErr(err.Error())
 		return
 	}
@@ -531,6 +542,11 @@ func (s *Server) handleRegistration(w http.ResponseWriter, r *http.Request) {
 		res, err := s.Auth.RegisterWithInvite(ctx, inviteTok, email, name, password, s.clientIP(r), r.UserAgent())
 		if err != nil {
 			s.audit(r, nil, "auth.register", "failure", "user", "", map[string]any{"email": strings.TrimSpace(email), "err": err.Error()})
+			if errors.Is(err, icrypto.ErrArgon2Busy) {
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
 			renderErr(err.Error())
 			return
 		}

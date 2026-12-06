@@ -615,6 +615,7 @@ export const enUS = {
     not_found: "Requested resource was not found.",
     method_not_allowed: "Method not allowed.",
     rate_limited: "Too many requests. Please try again later.",
+    service_busy: "Authentication service is busy. Please try again shortly.",
     invalid_request: "Invalid request payload.",
     invalid_credentials: "Incorrect email or password.",
     current_password_invalid: "Current password is incorrect.",

@@ -358,7 +358,7 @@ func (s *Service) RegisterWithInvite(ctx context.Context, inviteToken, email, na
 		cleanName = string([]rune(cleanName)[:MaxNameLength])
 	}
 
-	pwHash, err := icrypto.HashPassword(password)
+	pwHash, err := icrypto.HashPasswordContext(ctx, password)
 	if err != nil {
 		return nil, err
 	}
@@ -440,10 +440,16 @@ func (s *Service) LoginPasswordFor(ctx context.Context, email, password, ip, ua,
 
 	u, err := s.Store.GetUserByEmail(ctx, normEmail)
 	if err != nil || u.PasswordHash == "" {
-		icrypto.DummyVerifyPassword(password)
+		if err := icrypto.DummyVerifyPasswordContext(ctx, password); err != nil {
+			return nil, err
+		}
 		return nil, ErrInvalidCredentials
 	}
-	if !icrypto.VerifyPassword(password, u.PasswordHash) {
+	ok, err := icrypto.VerifyPasswordContext(ctx, password, u.PasswordHash)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
 		return nil, ErrInvalidCredentials
 	}
 	if u.State != "active" {
@@ -564,7 +570,14 @@ func (s *Service) PrivilegedUntil(sess *store.Session) time.Time {
 }
 
 func (s *Service) ReauthenticatePassword(ctx context.Context, sess *store.Session, u *store.User, password string) error {
-	if u.PasswordHash == "" || !icrypto.VerifyPassword(password, u.PasswordHash) {
+	if u.PasswordHash == "" {
+		return ErrInvalidCredentials
+	}
+	ok, err := icrypto.VerifyPasswordContext(ctx, password, u.PasswordHash)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return ErrInvalidCredentials
 	}
 	now := s.now()
@@ -616,7 +629,11 @@ func (s *Service) UpdateProfile(ctx context.Context, u *store.User, email, name,
 
 func (s *Service) ChangePassword(ctx context.Context, sess *store.Session, u *store.User, currentPassword, newPassword, ip, ua string) (*store.Session, string, error) {
 	if u.PasswordHash != "" {
-		if !icrypto.VerifyPassword(currentPassword, u.PasswordHash) {
+		ok, err := icrypto.VerifyPasswordContext(ctx, currentPassword, u.PasswordHash)
+		if err != nil {
+			return nil, "", err
+		}
+		if !ok {
 			return nil, "", ErrCurrentPasswordInvalid
 		}
 	} else if !s.IsPrivileged(sess) {
@@ -626,7 +643,7 @@ func (s *Service) ChangePassword(ctx context.Context, sess *store.Session, u *st
 	if err := ValidatePassword(newPassword, u.Email); err != nil {
 		return nil, "", err
 	}
-	newHash, err := icrypto.HashPassword(newPassword)
+	newHash, err := icrypto.HashPasswordContext(ctx, newPassword)
 	if err != nil {
 		return nil, "", err
 	}
@@ -670,7 +687,7 @@ func (s *Service) ConfirmRecovery(ctx context.Context, email, code, newPassword 
 	if err != nil {
 		return err
 	}
-	newHash, err := icrypto.HashPassword(newPassword)
+	newHash, err := icrypto.HashPasswordContext(ctx, newPassword)
 	if err != nil {
 		return err
 	}
@@ -1031,7 +1048,7 @@ func (s *Service) AdminCreateUser(ctx context.Context, email, name, password str
 		if err := ValidatePassword(password, normEmail); err != nil {
 			return nil, err
 		}
-		pwHash, err = icrypto.HashPassword(password)
+		pwHash, err = icrypto.HashPasswordContext(ctx, password)
 		if err != nil {
 			return nil, err
 		}
@@ -1062,7 +1079,7 @@ func (s *Service) AdminResetPassword(ctx context.Context, userID, newPassword st
 	if err := ValidatePassword(newPassword, u.Email); err != nil {
 		return err
 	}
-	hash, err := icrypto.HashPassword(newPassword)
+	hash, err := icrypto.HashPasswordContext(ctx, newPassword)
 	if err != nil {
 		return err
 	}

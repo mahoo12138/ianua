@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,8 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -20,14 +23,79 @@ import (
 )
 
 const (
-	argonTime    uint32 = 2
-	argonMemory  uint32 = 64 * 1024 // 64 MiB
-	argonThreads uint8  = 1
-	argonKeyLen  uint32 = 32
-	argonSaltLen        = 16
+	argonTime            uint32 = 2
+	argonMemory          uint32 = 64 * 1024 // 64 MiB
+	argonThreads         uint8  = 1
+	argonKeyLen          uint32 = 32
+	argonSaltLen                = 16
+	maxArgonMemoryKiB    uint32 = 256 * 1024 // 256 MiB sanity upper bound
+	maxArgonTime         uint32 = 20
+	maxArgonThreads      uint8  = 8
+	maxArgonHashBytes           = 128
+	defaultArgonMaxConc         = 2
+	defaultArgonWait            = 5 * time.Second
 )
 
-var dummyHash string
+// ErrArgon2Busy is returned when the Argon2id concurrency semaphore cannot be acquired in time.
+var ErrArgon2Busy = errors.New("认证服务当前较繁忙，请稍后重试。")
+
+var (
+	argonCfgMu       sync.RWMutex
+	argonSem         = make(chan struct{}, defaultArgonMaxConc)
+	argonWaitTimeout = defaultArgonWait
+	dummyHash        string
+)
+
+// SetArgon2Concurrency updates the maximum number of concurrent Argon2id operations (clamped to [1, 32]).
+func SetArgon2Concurrency(limit int) {
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 32 {
+		limit = 32
+	}
+	argonCfgMu.Lock()
+	argonSem = make(chan struct{}, limit)
+	argonCfgMu.Unlock()
+}
+
+// SetArgon2WaitTimeout updates the maximum wait duration for acquiring an Argon2id concurrency slot.
+func SetArgon2WaitTimeout(d time.Duration) {
+	if d <= 0 {
+		d = defaultArgonWait
+	}
+	argonCfgMu.Lock()
+	argonWaitTimeout = d
+	argonCfgMu.Unlock()
+}
+
+func acquireArgon2Slot(ctx context.Context) (func(), error) {
+	argonCfgMu.RLock()
+	sem := argonSem
+	wait := argonWaitTimeout
+	argonCfgMu.RUnlock()
+
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	default:
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ErrArgon2Busy
+	case <-timer.C:
+		return nil, ErrArgon2Busy
+	}
+}
 
 func init() {
 	h, err := HashPassword("ianua-dummy-password-for-timing-equalization")
@@ -39,6 +107,17 @@ func init() {
 
 // HashPassword hashes a plaintext secret using Argon2id and encodes it as a standard PHC string.
 func HashPassword(password string) (string, error) {
+	return HashPasswordContext(context.Background(), password)
+}
+
+// HashPasswordContext hashes a plaintext secret using Argon2id bounded by the concurrency semaphore.
+func HashPasswordContext(ctx context.Context, password string) (string, error) {
+	release, err := acquireArgon2Slot(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
@@ -52,37 +131,56 @@ func HashPassword(password string) (string, error) {
 
 // VerifyPassword verifies a plaintext secret against a PHC-encoded Argon2id hash.
 func VerifyPassword(password, encoded string) bool {
+	ok, err := VerifyPasswordContext(context.Background(), password, encoded)
+	return err == nil && ok
+}
+
+// VerifyPasswordContext verifies a plaintext secret against a PHC-encoded Argon2id hash
+// bounded by the concurrency semaphore, returning ErrArgon2Busy under overload.
+func VerifyPasswordContext(ctx context.Context, password, encoded string) (bool, error) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
-		return false
+		return false, nil
 	}
 	var version int
 	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
-		return false
+		return false, nil
 	}
 	var mem, t uint32
 	var p uint8
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &mem, &t, &p); err != nil {
-		return false
+		return false, nil
 	}
-	if mem == 0 || t == 0 || p == 0 {
-		return false
+	if mem == 0 || mem > maxArgonMemoryKiB || t == 0 || t > maxArgonTime || p == 0 || p > maxArgonThreads {
+		return false, nil
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil || len(salt) == 0 {
-		return false
+		return false, nil
 	}
 	expected, err := base64.RawStdEncoding.DecodeString(parts[5])
-	if err != nil || len(expected) == 0 {
-		return false
+	if err != nil || len(expected) == 0 || len(expected) > maxArgonHashBytes {
+		return false, nil
 	}
+	release, err := acquireArgon2Slot(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+
 	actual := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(expected)))
-	return subtle.ConstantTimeCompare(actual, expected) == 1
+	return subtle.ConstantTimeCompare(actual, expected) == 1, nil
 }
 
 // DummyVerifyPassword performs a real Argon2id computation to equalize timing when a user does not exist.
 func DummyVerifyPassword(password string) {
-	_ = VerifyPassword(password, dummyHash)
+	_ = DummyVerifyPasswordContext(context.Background(), password)
+}
+
+// DummyVerifyPasswordContext performs a concurrency-bounded Argon2id computation for timing equalization.
+func DummyVerifyPasswordContext(ctx context.Context, password string) error {
+	_, err := VerifyPasswordContext(ctx, password, dummyHash)
+	return err
 }
 
 // Encrypt encrypts plaintext using XChaCha20-Poly1305 with a random 24-byte nonce prepended.

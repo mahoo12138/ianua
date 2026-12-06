@@ -21,6 +21,7 @@ import (
 	"ianua/internal/auth"
 	"ianua/internal/captcha"
 	"ianua/internal/config"
+	icrypto "ianua/internal/crypto"
 	"ianua/internal/mail"
 	iooidc "ianua/internal/oidc"
 	"ianua/internal/s3"
@@ -50,6 +51,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("配置错误: %v", err)
 	}
+	icrypto.SetArgon2Concurrency(cfg.Argon2MaxConcurrency)
 
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {

@@ -438,7 +438,11 @@ func (s *Storage) AuthorizeClientIDSecret(ctx context.Context, clientID, clientS
 	if c.ClientSecretHash == "" || clientSecret == "" {
 		return errors.New("invalid client credentials")
 	}
-	if !icrypto.VerifyPassword(clientSecret, c.ClientSecretHash) {
+	ok, err := icrypto.VerifyPasswordContext(ctx, clientSecret, c.ClientSecretHash)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return errors.New("invalid client credentials")
 	}
 	return nil
@@ -557,7 +561,14 @@ func (s *Storage) ClientCredentials(ctx context.Context, clientID, clientSecret 
 	if !slices.Contains(c.GrantTypes, string(oidc.GrantTypeClientCredentials)) {
 		return nil, errors.New("client_credentials grant not allowed")
 	}
-	if c.ClientSecretHash == "" || !icrypto.VerifyPassword(clientSecret, c.ClientSecretHash) {
+	if c.ClientSecretHash == "" {
+		return nil, errors.New("invalid client credentials")
+	}
+	ok, err := icrypto.VerifyPasswordContext(ctx, clientSecret, c.ClientSecretHash)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
 		return nil, errors.New("invalid client credentials")
 	}
 	return &clientAdapter{c: c, cfg: s.Cfg}, nil
