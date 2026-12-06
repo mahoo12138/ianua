@@ -618,3 +618,132 @@ func TestMilestone4KeyRotationZeroDowntime(t *testing.T) {
 		t.Fatalf("expected only k2 (%s) after cleanup, got %+v", k2.ID, jwks2.Keys)
 	}
 }
+
+// TestSecurityItem9OIDCStateAndGroupRevalidation verifies audit item #9:
+// 1. Deactivating a user or revoking group membership between authorization code issuance and
+//    /oauth2/token exchange rejects the exchange.
+// 2. /oauth2/introspect returns {"active":false} once the user is deactivated or removed from
+//    the client's allowed group.
+func TestSecurityItem9OIDCStateAndGroupRevalidation(t *testing.T) {
+	ctx := context.Background()
+	prov, _, st, _ := setupTestProvider(t)
+
+	user := &store.User{ID: "u-sec9", Email: "sec9@example.com", Name: "Sec9", State: "active"}
+	if err := st.CreateUser(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.CreateGroup(ctx, &store.Group{ID: "g-sec9", Name: "allowed"})
+	_ = st.SetUserGroups(ctx, user.ID, []string{"g-sec9"})
+
+	secret := "sec9-client-secret"
+	hash, _ := icrypto.HashPassword(secret)
+	if err := st.CreateClient(ctx, &store.OIDCClient{
+		ClientID:                "sec9-client",
+		ClientName:              "Sec9 App",
+		ClientSecretHash:        hash,
+		RedirectURIs:            []string{"https://sec9.example.com/cb"},
+		GrantTypes:              []string{"authorization_code", "refresh_token"},
+		ResponseTypes:           []string{"code"},
+		Scope:                   "openid profile email groups offline_access",
+		TokenEndpointAuthMethod: "client_secret_post",
+		AccessPolicy:            "groups",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetClientAllowedGroups(ctx, "sec9-client", []string{"g-sec9"}); err != nil {
+		t.Fatal(err)
+	}
+
+	issueAuthCode := func(tag string) (code, verifier string) {
+		verifier = "sec9-verifier-" + tag + "-0123456789abcdefghijklmnopqrstuvwxyz"
+		authURL := "/oauth2/auth?" + url.Values{
+			"client_id":             {"sec9-client"},
+			"redirect_uri":          {"https://sec9.example.com/cb"},
+			"response_type":         {"code"},
+			"scope":                 {"openid profile email groups"},
+			"state":                 {"st-" + tag},
+			"code_challenge":        {pkceS256(verifier)},
+			"code_challenge_method": {"S256"},
+		}.Encode()
+		rr := httptest.NewRecorder()
+		prov.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, authURL, nil))
+		loc, _ := url.Parse(rr.Header().Get("Location"))
+		arID := loc.Query().Get("auth_req")
+		if err := st.CompleteAuthRequest(ctx, arID, user.ID, "sess-sec9-"+tag, time.Now().UTC(), []string{"pwd"}, "aal1", []string{"openid", "profile", "email", "groups"}); err != nil {
+			t.Fatal(err)
+		}
+		rr = httptest.NewRecorder()
+		prov.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/oauth2/auth/callback?id="+url.QueryEscape(arID), nil))
+		cbLoc, _ := url.Parse(rr.Header().Get("Location"))
+		return cbLoc.Query().Get("code"), verifier
+	}
+
+	exchangeCode := func(code, verifier string) *httptest.ResponseRecorder {
+		form := url.Values{
+			"grant_type":    {"authorization_code"},
+			"code":          {code},
+			"redirect_uri":  {"https://sec9.example.com/cb"},
+			"client_id":     {"sec9-client"},
+			"client_secret": {secret},
+			"code_verifier": {verifier},
+		}
+		req := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr := httptest.NewRecorder()
+		prov.ServeHTTP(rr, req)
+		return rr
+	}
+
+	introspect := func(token string) zoidc.IntrospectionResponse {
+		form := url.Values{"token": {token}}
+		req := httptest.NewRequest(http.MethodPost, "/oauth2/introspect", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth("sec9-client", secret)
+		rr := httptest.NewRecorder()
+		prov.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("introspect status = %d: %s", rr.Code, rr.Body.String())
+		}
+		var ir zoidc.IntrospectionResponse
+		_ = json.Unmarshal(rr.Body.Bytes(), &ir)
+		return ir
+	}
+
+	// 1. Issue a valid access token while active & allowed.
+	c1, v1 := issueAuthCode("ok")
+	rr1 := exchangeCode(c1, v1)
+	if rr1.Code != http.StatusOK {
+		t.Fatalf("initial code exchange failed: %d %s", rr1.Code, rr1.Body.String())
+	}
+	var tok1 zoidc.AccessTokenResponse
+	_ = json.Unmarshal(rr1.Body.Bytes(), &tok1)
+	if ir := introspect(tok1.AccessToken); !ir.Active {
+		t.Fatalf("expected active introspection while user active & in group, got %+v", ir)
+	}
+
+	// 2. Issue a second auth code, then remove user from group BEFORE code exchange -> must fail.
+	c2, v2 := issueAuthCode("grp-revoked")
+	if err := st.SetUserGroups(ctx, user.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rr2 := exchangeCode(c2, v2); rr2.Code == http.StatusOK {
+		t.Fatalf("code exchange must fail after user removed from allowed group")
+	}
+	// Existing access token introspection must now report active:false.
+	if ir := introspect(tok1.AccessToken); ir.Active {
+		t.Fatalf("introspection must return active=false after user removed from allowed group, got %+v", ir)
+	}
+
+	// 3. Restore group, issue code, then deactivate user BEFORE code exchange -> must fail.
+	_ = st.SetUserGroups(ctx, user.ID, []string{"g-sec9"})
+	c3, v3 := issueAuthCode("deactivated")
+	if err := st.UpdateUserState(ctx, user.ID, "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	if rr3 := exchangeCode(c3, v3); rr3.Code == http.StatusOK {
+		t.Fatalf("code exchange must fail after user deactivated")
+	}
+	if ir := introspect(tok1.AccessToken); ir.Active {
+		t.Fatalf("introspection must return active=false after user deactivated, got %+v", ir)
+	}
+}

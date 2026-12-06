@@ -727,7 +727,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 					_ = s.Store.RevokeTokensByClientAndUser(r.Context(), payload.ClientID, payload.UserID)
 				}
 				if payload.RedirectURI != "" {
-					s.redirectSafe(w, r, payload.RedirectURI)
+					s.redirectOIDCClient(w, r, payload.ClientID, payload.RedirectURI)
 					return
 				}
 			}

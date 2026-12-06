@@ -868,10 +868,8 @@ func (s *Server) handleAPIAuthLogout(w http.ResponseWriter, r *http.Request) {
 				_ = s.Store.RevokeTokensByClientAndUser(r.Context(), payload.ClientID, payload.UserID)
 			}
 			if payload.RedirectURI != "" {
-				if u, err := url.Parse(payload.RedirectURI); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
-					redirect = payload.RedirectURI
-				} else if safe := s.safeReturnTo(payload.RedirectURI); safe != "" {
-					redirect = safe
+				if valid := s.validateOIDCLogoutRedirect(r.Context(), payload.ClientID, payload.RedirectURI); valid != "" {
+					redirect = valid
 				}
 			}
 		}

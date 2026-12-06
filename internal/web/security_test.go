@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -697,5 +698,107 @@ func TestSecurityItem7ReauthAndChangePasswordRateLimit(t *testing.T) {
 	}, map[string]string{"X-CSRF-Token": userCSRF})
 	if rlPW.Code != http.StatusTooManyRequests || decodeAPIError(t, rlPW) != "rate_limited" {
 		t.Fatalf("11th password change = %d %s, want 429 rate_limited", rlPW.Code, rlPW.Body.String())
+	}
+}
+
+// TestSecurityItem9OIDCBoundariesAndRedirectSafe verifies audit item #9:
+// - redirectSafe never redirects to external origins or protocol-relative URLs.
+// - OIDC client registration rejects dangerous redirect URI schemes, #fragments, and non-loopback http:// in HTTPS mode.
+// - OIDC post-logout redirect only allows registered post_logout_redirect_uris (including appended ?state=...).
+func TestSecurityItem9OIDCBoundariesAndRedirectSafe(t *testing.T) {
+	h := newWebHarness(t, false)
+	csrf := h.bootstrapCSRF(t)
+
+	// 1. redirectSafe blocks external & scheme-relative URLs and falls back to PublicBaseURL + "/".
+	for _, target := range []string{
+		"https://evil.example.com/phish",
+		"http://evil.example.com/phish",
+		"//evil.example.com/phish",
+		"/\\evil.example.com/phish",
+		"javascript:alert(1)",
+	} {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "https://id.example.com/", nil)
+		h.srv.redirectSafe(rr, req, target)
+		if loc := rr.Header().Get("Location"); loc != "https://id.example.com/" {
+			t.Fatalf("redirectSafe(%q) -> %q, want https://id.example.com/", target, loc)
+		}
+	}
+	// Local relative & same-origin URLs remain allowed.
+	rrSame := httptest.NewRecorder()
+	h.srv.redirectSafe(rrSame, httptest.NewRequest(http.MethodGet, "https://id.example.com/", nil), "/settings?tab=security")
+	if loc := rrSame.Header().Get("Location"); loc != "/settings?tab=security" {
+		t.Fatalf("redirectSafe relative -> %q", loc)
+	}
+
+	// 2. Register owner to test admin client URI validation.
+	reg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner9@example.com",
+		"name":     "Owner9",
+		"password": "OwnerPassword123!",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("owner reg = %d %s", reg.Code, reg.Body.String())
+	}
+	adminCSRF := h.bootstrapCSRF(t)
+
+	badCases := []struct {
+		name       string
+		authMethod string
+		uris       []string
+	}{
+		{"javascript_scheme", "client_secret_basic", []string{"javascript:alert(1)"}},
+		{"data_scheme", "none", []string{"data:text/html,<script>alert(1)</script>"}},
+		{"fragment", "client_secret_basic", []string{"https://app.example.com/cb#frag"}},
+		{"non_loopback_http", "client_secret_basic", []string{"http://app.example.com/cb"}},
+		{"custom_scheme_confidential", "client_secret_basic", []string{"myapp://callback"}},
+	}
+	for _, tc := range badCases {
+		rr := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+			"client_name":                "Bad " + tc.name,
+			"redirect_uris":              tc.uris,
+			"token_endpoint_auth_method": tc.authMethod,
+		}, map[string]string{"X-CSRF-Token": adminCSRF})
+		if rr.Code != http.StatusBadRequest || decodeAPIError(t, rr) != "invalid_redirect_uris" {
+			t.Fatalf("case %s: got %d %s, want 400 invalid_redirect_uris", tc.name, rr.Code, rr.Body.String())
+		}
+	}
+
+	// Valid HTTPS, loopback http://localhost & 127.0.0.1, and custom native scheme for public client succeed.
+	goodRR := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
+		"client_name": "Good Native",
+		"redirect_uris": []string{
+			"https://app.example.com/cb",
+			"http://localhost:3000/cb",
+			"http://127.0.0.1:8080/cb",
+			"myapp://auth/callback",
+		},
+		"post_logout_redirect_uris":  []string{"https://app.example.com/logged-out"},
+		"token_endpoint_auth_method": "none",
+	}, map[string]string{"X-CSRF-Token": adminCSRF})
+	if goodRR.Code != http.StatusCreated {
+		t.Fatalf("good client create = %d %s", goodRR.Code, goodRR.Body.String())
+	}
+	var created struct {
+		Client struct {
+			ClientID string `json:"client_id"`
+		} `json:"client"`
+	}
+	_ = json.Unmarshal(goodRR.Body.Bytes(), &created)
+
+	// 3. validateOIDCLogoutRedirect allows registered post_logout_redirect_uri (exact or + ?state=...)
+	// and rejects unregistered external destinations.
+	ctx := context.Background()
+	if got := h.srv.validateOIDCLogoutRedirect(ctx, created.Client.ClientID, "https://app.example.com/logged-out"); got != "https://app.example.com/logged-out" {
+		t.Fatalf("exact post-logout URI rejected: got %q", got)
+	}
+	if got := h.srv.validateOIDCLogoutRedirect(ctx, created.Client.ClientID, "https://app.example.com/logged-out?state=xyz"); got != "https://app.example.com/logged-out?state=xyz" {
+		t.Fatalf("post-logout URI with state rejected: got %q", got)
+	}
+	if got := h.srv.validateOIDCLogoutRedirect(ctx, created.Client.ClientID, "https://evil.example.com/phish"); got != "" {
+		t.Fatalf("unregistered external post-logout URI should be rejected, got %q", got)
+	}
+	if got := h.srv.validateOIDCLogoutRedirect(ctx, created.Client.ClientID, "https://app.example.com/logged-out?extra=1"); got != "" {
+		t.Fatalf("post-logout URI with unexpected query param should be rejected, got %q", got)
 	}
 }

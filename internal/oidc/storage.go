@@ -137,6 +137,18 @@ func (s *Storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRe
 	if err != nil {
 		return nil, err
 	}
+	if r.UserID != "" {
+		u, err := s.Store.GetUserByID(ctx, r.UserID)
+		if err != nil || u.State != "active" {
+			return nil, errors.New("user not active")
+		}
+		if r.ClientID != "" {
+			allowed, err := s.Store.UserAllowedForClient(ctx, r.UserID, r.ClientID)
+			if err != nil || !allowed {
+				return nil, errors.New("access denied by group policy")
+			}
+		}
+	}
 	return &authReqAdapter{r: r}, nil
 }
 
@@ -450,8 +462,14 @@ func (s *Storage) AuthorizeClientIDSecret(ctx context.Context, clientID, clientS
 
 func (s *Storage) SetUserinfoFromScopes(ctx context.Context, userinfo *oidc.UserInfo, userID, clientID string, scopes []string) error {
 	u, err := s.Store.GetUserByID(ctx, userID)
-	if err != nil {
-		return err
+	if err != nil || u.State != "active" {
+		return errors.New("user not active")
+	}
+	if clientID != "" && userID != "" {
+		allowed, err := s.Store.UserAllowedForClient(ctx, userID, clientID)
+		if err != nil || !allowed {
+			return errors.New("access denied by group policy")
+		}
 	}
 	verifyEnabled := s.EmailVerificationEnabled != nil && s.EmailVerificationEnabled(ctx)
 	PopulateUserInfo(userinfo, u, scopes, verifyEnabled)
@@ -510,17 +528,25 @@ func (s *Storage) SetIntrospectionFromToken(ctx context.Context, resp *oidc.Intr
 	resp.TokenType = oidc.BearerToken
 
 	if tok.UserID != "" && tok.UserID != tok.ClientID {
-		if u, err := s.Store.GetUserByID(ctx, tok.UserID); err == nil && u.State == "active" {
-			ui := new(oidc.UserInfo)
-			verifyEnabled := s.EmailVerificationEnabled != nil && s.EmailVerificationEnabled(ctx)
-			PopulateUserInfo(ui, u, tok.Scopes, verifyEnabled)
-			if slices.Contains(tok.Scopes, ScopeGroups) {
-				if groups, err := s.Store.ListUserGroupNames(ctx, tok.UserID); err == nil {
-					PopulateUserGroups(ui, tok.Scopes, groups)
-				}
-			}
-			resp.SetUserInfo(ui)
+		u, err := s.Store.GetUserByID(ctx, tok.UserID)
+		if err != nil || u.State != "active" {
+			return errors.New("user not active")
 		}
+		if tok.ClientID != "" {
+			allowed, err := s.Store.UserAllowedForClient(ctx, tok.UserID, tok.ClientID)
+			if err != nil || !allowed {
+				return errors.New("access denied by group policy")
+			}
+		}
+		ui := new(oidc.UserInfo)
+		verifyEnabled := s.EmailVerificationEnabled != nil && s.EmailVerificationEnabled(ctx)
+		PopulateUserInfo(ui, u, tok.Scopes, verifyEnabled)
+		if slices.Contains(tok.Scopes, ScopeGroups) {
+			if groups, err := s.Store.ListUserGroupNames(ctx, tok.UserID); err == nil {
+				PopulateUserGroups(ui, tok.Scopes, groups)
+			}
+		}
+		resp.SetUserInfo(ui)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -694,6 +695,54 @@ func cleanURIList(in []string) []string {
 	return out
 }
 
+var (
+	oidcCustomSchemeRe   = regexp.MustCompile(`^[a-z][a-z0-9+.-]{1,63}$`)
+	oidcForbiddenSchemes = map[string]bool{
+		"javascript": true,
+		"data":       true,
+		"vbscript":   true,
+		"file":       true,
+		"blob":       true,
+		"about":      true,
+		"mailto":     true,
+		"tel":        true,
+	}
+)
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+func validateOIDCRedirectURI(raw string, allowInsecureHTTP, allowNativeCustomScheme bool) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 1024 || strings.ContainsAny(s, " \t\r\n") || strings.Contains(s, "#") {
+		return false
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Fragment != "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if oidcForbiddenSchemes[scheme] {
+		return false
+	}
+	switch scheme {
+	case "https":
+		return u.Host != "" && u.User == nil
+	case "http":
+		if u.Host == "" || u.User != nil {
+			return false
+		}
+		return allowInsecureHTTP || isLoopbackHost(u.Hostname())
+	default:
+		if !allowNativeCustomScheme {
+			return false
+		}
+		return oidcCustomSchemeRe.MatchString(scheme) && (u.Host != "" || u.Path != "")
+	}
+}
+
 func (s *Server) buildClientFromAPIInput(in apiClientInput, id string, existing *store.OIDCClient) (*store.OIDCClient, int, string, string) {
 	redirects := cleanURIList(in.RedirectURIs)
 	if len(redirects) == 0 {
@@ -713,6 +762,19 @@ func (s *Server) buildClientFromAPIInput(in apiClientInput, id string, existing 
 	case "client_secret_basic", "client_secret_post", "none":
 	default:
 		authMethod = "client_secret_basic"
+	}
+
+	allowHTTP := s.Cfg.DevMode || s.Cfg.IsInsecureIssuer()
+	isPublicNative := authMethod == "none"
+	for _, uri := range redirects {
+		if !validateOIDCRedirectURI(uri, allowHTTP, isPublicNative) {
+			return nil, http.StatusBadRequest, "invalid_redirect_uris", "回调地址无效：禁止包含 # 片段或危险协议，生产环境仅支持 https://（或本地回环 http://localhost / 127.0.0.1）。"
+		}
+	}
+	for _, uri := range postLogouts {
+		if !validateOIDCRedirectURI(uri, allowHTTP, isPublicNative) {
+			return nil, http.StatusBadRequest, "invalid_redirect_uris", "登出后跳转地址无效：禁止包含 # 片段或危险协议，生产环境仅支持 https://（或本地回环 http://）。"
+		}
 	}
 
 	scope := strings.Join(cleanURIList([]string{in.Scope}), " ")
