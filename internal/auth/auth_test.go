@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -486,5 +487,48 @@ func TestMilestone4EmailPasswordlessLoginAndMagicLink(t *testing.T) {
 	mfaRes, err := svc.ConfirmEmailLoginCode(ctx, "alice@example.com", mr.lastCode, "1.2.3.4", "ua", "", "")
 	if err != nil || !mfaRes.MFARequired || mfaRes.RawMFAToken == "" || mfaRes.RawSessionToken != "" {
 		t.Fatalf("expected MFA challenge after passwordless email login, got %+v err=%v", mfaRes, err)
+	}
+}
+
+func TestSecurityItem11PasswordRuneLengthAndWeakDefense(t *testing.T) {
+	// Multibyte CJK shorter than 8 runes (3 chars = 9 UTF-8 bytes) must be rejected.
+	if err := ValidatePassword("密码啊", "alice@example.com"); !errors.Is(err, ErrWeakPassword) {
+		t.Fatalf("3-rune / 9-byte CJK password must be rejected, got %v", err)
+	}
+	// 8 distinct CJK runes is valid.
+	if err := ValidatePassword("安全身份认证密码", "alice@example.com"); err != nil {
+		t.Fatalf("8-rune CJK passphrase should be accepted, got %v", err)
+	}
+	// Weak / common / sequential / repeating / whitespace / email-local passwords rejected.
+	weakCases := []struct {
+		pw    string
+		email string
+	}{
+		{"        ", "alice@example.com"},
+		{"aaaaaaaa", "alice@example.com"},
+		{"好好好好好好好好", "alice@example.com"},
+		{"12345678", "alice@example.com"},
+		{"87654321", "alice@example.com"},
+		{"abcdefgh", "alice@example.com"},
+		{"Password123", "alice@example.com"},
+		{"qwerty123", "alice@example.com"},
+		{"alice@example.com", "alice@example.com"},
+		{"longlocalpart", "longlocalpart@example.com"},
+		{strings.Repeat("a", 129), "alice@example.com"},
+	}
+	for _, tc := range weakCases {
+		if err := ValidatePassword(tc.pw, tc.email); !errors.Is(err, ErrWeakPassword) {
+			t.Fatalf("ValidatePassword(%q, %q) = %v, want ErrWeakPassword", tc.pw, tc.email, err)
+		}
+	}
+	// Strong passwords & passphrases accepted.
+	for _, good := range []string{
+		"CorrectHorseBatteryStaple!",
+		"StrongPass123",
+		"My#Homelab2026!",
+	} {
+		if err := ValidatePassword(good, "alice@example.com"); err != nil {
+			t.Fatalf("ValidatePassword(%q) unexpected err: %v", good, err)
+		}
 	}
 }

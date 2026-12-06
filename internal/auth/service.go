@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"ianua/internal/config"
@@ -33,6 +34,7 @@ const (
 	RecoveryCodeCount       = 10
 	MinPasswordLength       = 8
 	MaxPasswordLength       = 128
+	MaxPasswordBytes        = 512
 	MaxNameLength           = 64
 	MaxPictureLength        = 512
 )
@@ -42,7 +44,7 @@ var (
 	ErrRateLimited               = errors.New("操作过于频繁，请稍后再试。")
 	ErrRegistrationDisabled      = errors.New("当前站点已关闭自助注册，请联系管理员创建账号。")
 	ErrRegistrationFailed        = errors.New("无法完成注册，请检查邮箱或直接尝试登录、找回密码。")
-	ErrWeakPassword              = errors.New("密码长度需在 8 到 128 个字符之间，且不能与邮箱相同。")
+	ErrWeakPassword              = errors.New("密码长度需在 8 到 128 个字符之间，且不能使用常见弱口令或与邮箱相同。")
 	ErrInvalidEmail              = errors.New("请输入有效的邮箱地址。")
 	ErrEmailExists               = errors.New("该邮箱已被其他账号使用。")
 	ErrInvalidName               = errors.New("昵称长度不能超过 64 个字符。")
@@ -1035,12 +1037,123 @@ func ValidateEmail(raw string) (string, error) {
 	return s, nil
 }
 
+var commonWeakPasswords = map[string]struct{}{
+	"password":      {},
+	"password1":     {},
+	"password12":    {},
+	"password123":   {},
+	"password1234":  {},
+	"password!":     {},
+	"passw0rd":      {},
+	"p@ssw0rd":      {},
+	"p@ssword":      {},
+	"12345678":      {},
+	"123456789":     {},
+	"1234567890":    {},
+	"0987654321":    {},
+	"987654321":     {},
+	"87654321":      {},
+	"00000000":      {},
+	"11111111":      {},
+	"66666666":      {},
+	"88888888":      {},
+	"99999999":      {},
+	"12341234":      {},
+	"1234567a":      {},
+	"1234abcd":      {},
+	"1234qwer":      {},
+	"1q2w3e4r":      {},
+	"1q2w3e4r5t":    {},
+	"1qaz2wsx":      {},
+	"qazwsxed":      {},
+	"qazwsxedc":     {},
+	"zaq12wsx":      {},
+	"qwertyui":      {},
+	"qwertyuiop":    {},
+	"qwerty12":      {},
+	"qwerty123":     {},
+	"qwerty1234":    {},
+	"qwer1234":      {},
+	"asdfghjk":      {},
+	"asdfghjkl":     {},
+	"zxcvbnm1":      {},
+	"zxcvbnm123":    {},
+	"abc12345":      {},
+	"abcd1234":      {},
+	"a1234567":      {},
+	"a12345678":     {},
+	"aa123456":      {},
+	"admin123":      {},
+	"admin1234":     {},
+	"admin888":      {},
+	"administrator": {},
+	"root1234":      {},
+	"test1234":      {},
+	"changeme":      {},
+	"welcome1":      {},
+	"welcome123":    {},
+	"iloveyou":      {},
+	"letmein1":      {},
+	"monkey123":     {},
+	"football":      {},
+	"baseball":      {},
+	"sunshine":      {},
+	"princess":      {},
+	"dragon123":     {},
+	"superman":      {},
+	"trustno1":      {},
+	"woaini1314":    {},
+	"52013140":      {},
+	"default1":      {},
+	"ianua123":      {},
+	"ianua1234":     {},
+}
+
+func isTrivialRunePattern(s string) bool {
+	runes := []rune(strings.ToLower(s))
+	if len(runes) < 2 {
+		return true
+	}
+	allSame := true
+	step := runes[1] - runes[0]
+	monotonic := step == 1 || step == -1
+	for i := 1; i < len(runes); i++ {
+		if runes[i] != runes[0] {
+			allSame = false
+		}
+		if monotonic && runes[i]-runes[i-1] != step {
+			monotonic = false
+		}
+	}
+	return allSame || monotonic
+}
+
 func ValidatePassword(password, email string) error {
-	if len(password) < MinPasswordLength || len(password) > MaxPasswordLength {
+	if !utf8.ValidString(password) || len(password) > MaxPasswordBytes {
 		return ErrWeakPassword
 	}
-	if email != "" && strings.EqualFold(strings.TrimSpace(password), strings.TrimSpace(email)) {
+	runeLen := utf8.RuneCountInString(password)
+	if runeLen < MinPasswordLength || runeLen > MaxPasswordLength {
 		return ErrWeakPassword
+	}
+	trimmed := strings.TrimSpace(password)
+	if trimmed == "" {
+		return ErrWeakPassword
+	}
+	if isTrivialRunePattern(password) {
+		return ErrWeakPassword
+	}
+	lower := strings.ToLower(trimmed)
+	if _, weak := commonWeakPasswords[lower]; weak {
+		return ErrWeakPassword
+	}
+	if normEmail := strings.ToLower(strings.TrimSpace(email)); normEmail != "" {
+		if lower == normEmail {
+			return ErrWeakPassword
+		}
+		if local, _, ok := strings.Cut(normEmail, "@"); ok && local != "" && lower == local {
+			return ErrWeakPassword
+		}
 	}
 	return nil
 }

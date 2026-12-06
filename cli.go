@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"ianua/internal/auth"
 	icrypto "ianua/internal/crypto"
 	"ianua/internal/store"
 )
@@ -140,8 +141,8 @@ func cliResetPassword(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		generated = true
-	} else if len(newPW) < 8 || len(newPW) > 128 {
-		fmt.Fprintln(stderr, "错误: 密码长度需在 8 到 128 个字符之间")
+	} else if err := auth.ValidatePassword(newPW, normEmail); err != nil {
+		fmt.Fprintf(stderr, "错误: %s\n", err.Error())
 		return 2
 	}
 
