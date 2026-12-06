@@ -60,6 +60,9 @@ func main() {
 	if cfg.DevMode {
 		log.Printf("开发模式: 模板与静态资源从磁盘实时加载 (templates/ 与 static/)")
 	}
+	if cfg.TrustProxy && len(cfg.TrustedProxyCIDRs) == 0 {
+		log.Printf("安全提示: 已开启 TRUST_PROXY=true 但未设置 TRUSTED_PROXY_CIDRS，将仅信任最右侧代理追加 IP；生产环境建议配置 TRUSTED_PROXY_CIDRS 白名单")
+	}
 
 	renderer, err := ui.NewRenderer(ui.Options{
 		EmbedTemplates: EmbedTemplates,

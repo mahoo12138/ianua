@@ -574,3 +574,61 @@ func TestSecurityItem4OutboundSSRFAndRedirectDefense(t *testing.T) {
 		t.Fatalf("S3 test must reject redirect without following: code=%d redirected=%v body=%s", s3Test.Code, redirected, s3Test.Body.String())
 	}
 }
+
+// TestSecurityItem5ClientIPProxyTrust verifies audit item #5:
+// - With default settings (TRUST_PROXY=false, no TRUSTED_PROXY_CIDRS), proxy headers are ignored.
+// - With TRUST_PROXY=true (single-hop legacy mode), rightmost XFF IP is used (defeating client spoofing).
+// - With TRUSTED_PROXY_CIDRS, headers are only honored from trusted peers and stripped right-to-left.
+func TestSecurityItem5ClientIPProxyTrust(t *testing.T) {
+	h := newWebHarness(t, false)
+
+	mkReq := func(remoteAddr string, xff []string, xri string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/login", nil)
+		r.RemoteAddr = remoteAddr
+		for _, v := range xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		if xri != "" {
+			r.Header.Set("X-Real-IP", xri)
+		}
+		return r
+	}
+
+	// 1. Default: TrustProxy=false, no CIDRs -> always ignore XFF & X-Real-IP.
+	h.cfg.TrustProxy = false
+	h.cfg.TrustedProxyCIDRs = nil
+	if got := h.srv.clientIP(mkReq("198.51.100.10:54321", []string{"1.2.3.4"}, "5.6.7.8")); got != "198.51.100.10" {
+		t.Fatalf("default mode clientIP = %q, want 198.51.100.10", got)
+	}
+
+	// 2. Single-hop TrustProxy=true without CIDRs -> use rightmost IP (ignores spoofed leftmost IP).
+	h.cfg.TrustProxy = true
+	h.cfg.TrustedProxyCIDRs = nil
+	if got := h.srv.clientIP(mkReq("172.18.0.2:1234", []string{"9.9.9.9, 203.0.113.55"}, "")); got != "203.0.113.55" {
+		t.Fatalf("legacy single-hop TrustProxy clientIP = %q, want 203.0.113.55", got)
+	}
+
+	// 3. TRUSTED_PROXY_CIDRS allowlist -> untrusted direct peer cannot spoof headers.
+	h.cfg.TrustProxy = false
+	h.cfg.TrustedProxyCIDRs = safenet.ParseCIDRList("10.0.0.0/8,172.16.0.0/12")
+	if got := h.srv.clientIP(mkReq("198.51.100.9:9999", []string{"1.1.1.1"}, "2.2.2.2")); got != "198.51.100.9" {
+		t.Fatalf("untrusted peer with spoofed XFF clientIP = %q, want 198.51.100.9", got)
+	}
+
+	// 4. Multi-hop trusted proxies -> strip trusted hops right-to-left and stop at real client IP.
+	reqMulti := mkReq("172.18.0.2:443", []string{"8.8.8.8, 203.0.113.42", "10.0.1.5"}, "")
+	if got := h.srv.clientIP(reqMulti); got != "203.0.113.42" {
+		t.Fatalf("multi-hop trusted XFF clientIP = %q, want 203.0.113.42", got)
+	}
+
+	// 5. Malformed XFF entry falls back safely to RemoteAddr.
+	reqBad := mkReq("172.18.0.2:443", []string{"1.2.3.4, not-an-ip"}, "")
+	if got := h.srv.clientIP(reqBad); got != "172.18.0.2" {
+		t.Fatalf("malformed XFF clientIP = %q, want 172.18.0.2", got)
+	}
+
+	// 6. Trusted peer without XFF falls back to X-Real-IP.
+	if got := h.srv.clientIP(mkReq("172.18.0.2:443", nil, "203.0.113.77")); got != "203.0.113.77" {
+		t.Fatalf("trusted X-Real-IP clientIP = %q, want 203.0.113.77", got)
+	}
+}

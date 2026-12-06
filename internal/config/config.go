@@ -26,6 +26,7 @@ type Config struct {
 	CustomTemplatesDir string
 	DevMode            bool
 	TrustProxy         bool
+	TrustedProxyCIDRs  []netip.Prefix
 
 	// Policy defaults (used when site_settings does not yet contain the key).
 	RegistrationEnabled      bool
@@ -97,6 +98,7 @@ func Load() (*Config, error) {
 		CustomTemplatesDir:       env("CUSTOM_TEMPLATES_DIR", "/data/custom-templates"),
 		DevMode:                  devMode,
 		TrustProxy:               parseBool(os.Getenv("TRUST_PROXY"), false),
+		TrustedProxyCIDRs:        safenet.ParseCIDRList(os.Getenv("TRUSTED_PROXY_CIDRS")),
 		RegistrationEnabled:      parseBool(os.Getenv("REGISTRATION_ENABLED"), true),
 		EmailVerificationEnabled: parseBool(os.Getenv("EMAIL_VERIFICATION_ENABLED"), false),
 		AllowThemeUpload:         parseBool(os.Getenv("ALLOW_THEME_UPLOAD"), false),

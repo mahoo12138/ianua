@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -299,25 +300,85 @@ func (s *Server) redirectSafe(w http.ResponseWriter, r *http.Request, to string)
 	http.Redirect(w, r, s.Cfg.UIURL("/"), http.StatusSeeOther)
 }
 
+func (s *Server) isTrustedProxyAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || s == nil || s.Cfg == nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if len(s.Cfg.TrustedProxyCIDRs) > 0 {
+		for _, pfx := range s.Cfg.TrustedProxyCIDRs {
+			if pfx.Contains(addr) {
+				return true
+			}
+		}
+		return false
+	}
+	return s.Cfg.TrustProxy
+}
+
 func (s *Server) clientIP(r *http.Request) string {
-	if s.Cfg.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first := strings.TrimSpace(strings.Split(xff, ",")[0])
-			if ip := net.ParseIP(first); ip != nil {
-				return ip.String()
-			}
-		}
-		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-			if ip := net.ParseIP(xri); ip != nil {
-				return ip.String()
+	remoteRaw := strings.TrimSpace(r.RemoteAddr)
+	remoteHost := remoteRaw
+	if host, _, err := net.SplitHostPort(remoteRaw); err == nil && host != "" {
+		remoteHost = host
+	}
+	peerAddr, peerErr := netip.ParseAddr(remoteHost)
+	if peerErr == nil {
+		peerAddr = peerAddr.Unmap()
+		remoteHost = peerAddr.String()
+	}
+
+	hasCIDRs := len(s.Cfg.TrustedProxyCIDRs) > 0
+	if !s.Cfg.TrustProxy && !hasCIDRs {
+		return remoteHost
+	}
+	if hasCIDRs && (peerErr != nil || !s.isTrustedProxyAddr(peerAddr)) {
+		return remoteHost
+	}
+
+	// Collect all X-Forwarded-For hops across potentially multiple header lines.
+	var hops []string
+	for _, hdr := range r.Header.Values("X-Forwarded-For") {
+		for _, part := range strings.Split(hdr, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				hops = append(hops, p)
 			}
 		}
 	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
+	if len(hops) > 0 {
+		if hasCIDRs {
+			// Walk right-to-left stripping trusted proxy hops; the first untrusted hop is the real client IP.
+			var leftmostValid netip.Addr
+			for i := len(hops) - 1; i >= 0; i-- {
+				addr, err := netip.ParseAddr(hops[i])
+				if err != nil {
+					return remoteHost
+				}
+				addr = addr.Unmap()
+				leftmostValid = addr
+				if !s.isTrustedProxyAddr(addr) {
+					return addr.String()
+				}
+			}
+			if leftmostValid.IsValid() {
+				return leftmostValid.String()
+			}
+			return remoteHost
+		}
+		// Legacy TRUST_PROXY=true without TRUSTED_PROXY_CIDRS (single-hop proxy):
+		// use the rightmost IP appended by the immediate reverse proxy, preventing client-side XFF spoofing.
+		if addr, err := netip.ParseAddr(hops[len(hops)-1]); err == nil {
+			return addr.Unmap().String()
+		}
+		return remoteHost
 	}
-	return r.RemoteAddr
+
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		if addr, err := netip.ParseAddr(xri); err == nil {
+			return addr.Unmap().String()
+		}
+	}
+	return remoteHost
 }
 
 func (s *Server) defaultTheme(ctx context.Context) string {
