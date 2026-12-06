@@ -181,6 +181,9 @@
       e.fields = errObj.fields || null;
       throw e;
     }
+    if (payload && typeof payload.csrf_token === 'string' && payload.csrf_token) {
+      ctx.csrf_token = payload.csrf_token;
+    }
     return payload;
   }
 

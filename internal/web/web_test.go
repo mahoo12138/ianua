@@ -170,6 +170,10 @@ func newWebHarness(t *testing.T, enableCaptcha bool) *webHarness {
 	return h
 }
 
+func (h *webHarness) sessionCookie() *http.Cookie { return h.cookies[h.srv.sessionCookieName()] }
+func (h *webHarness) csrfCookie() *http.Cookie    { return h.cookies[h.srv.csrfCookieName()] }
+func (h *webHarness) mfaCookie() *http.Cookie     { return h.cookies[h.srv.mfaCookieName()] }
+
 func (h *webHarness) do(method, path string, form url.Values, headers map[string]string) *httptest.ResponseRecorder {
 	var body io.Reader
 	if form != nil {
@@ -369,12 +373,12 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	}
 
 	// 3. GET /logout MUST NOT destroy session (CSRF safety)
-	sessBefore := h.cookies[SessionCookie].Value
+	sessBefore := h.sessionCookie().Value
 	getLogout := h.do(http.MethodGet, "/logout", nil, nil)
 	if getLogout.Code != 200 {
 		t.Fatalf("GET /logout = %d", getLogout.Code)
 	}
-	if h.cookies[SessionCookie] == nil || h.cookies[SessionCookie].Value != sessBefore {
+	if h.sessionCookie() == nil || h.sessionCookie().Value != sessBefore {
 		t.Fatal("GET /logout must not destroy session")
 	}
 	if bootStill := h.do(http.MethodGet, "/api/v1/bootstrap", nil, nil); bootStill.Code != 200 || !strings.Contains(bootStill.Body.String(), `"authenticated":true`) {
@@ -387,7 +391,7 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	if postLogout.Code != http.StatusSeeOther {
 		t.Fatalf("POST /logout = %d", postLogout.Code)
 	}
-	if h.cookies[SessionCookie] != nil {
+	if h.sessionCookie() != nil {
 		t.Fatal("POST /logout must clear session cookie")
 	}
 
@@ -397,7 +401,7 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 		t.Fatalf("GET /registration should show disabled notice")
 	}
 	regClosed := h.do(http.MethodPost, "/registration", url.Values{
-		"csrf":     {h.cookies[CSRFCookie].Value},
+		"csrf":     {h.csrfCookie().Value},
 		"email":    {"stranger@example.com"},
 		"password": {"StrongPass123"},
 	}, nil)
@@ -416,7 +420,7 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	if loginResp.Code != http.StatusSeeOther {
 		t.Fatalf("POST /login = %d", loginResp.Code)
 	}
-	tokAfterLogin := h.cookies[SessionCookie].Value
+	tokAfterLogin := h.sessionCookie().Value
 	if tokAfterLogin == "" || tokAfterLogin == sessBefore {
 		t.Fatal("login must issue a fresh session token")
 	}
@@ -429,15 +433,22 @@ func TestPortalBootstrapAdminAndSecurityGuards(t *testing.T) {
 	if pwResp.Code != http.StatusOK {
 		t.Fatalf("POST /api/v1/me/password = %d %s", pwResp.Code, pwResp.Body.String())
 	}
-	tokAfterPW := h.cookies[SessionCookie].Value
+	tokAfterPW := h.sessionCookie().Value
 	if tokAfterPW == "" || tokAfterPW == tokAfterLogin {
 		t.Fatal("password change must rotate session token")
+	}
+	var pwResBody struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	mustDecodeJSON(t, pwResp, &pwResBody)
+	if pwResBody.CSRFToken == "" || pwResBody.CSRFToken == pwCSRF {
+		t.Fatal("password change must rotate session-bound CSRF token")
 	}
 
 	// 6. Avatar upload via multipart form to /api/v1/me/avatar
 	var mbuf bytes.Buffer
 	mw := multipart.NewWriter(&mbuf)
-	_ = mw.WriteField("csrf", pwCSRF)
+	_ = mw.WriteField("csrf", pwResBody.CSRFToken)
 	fw, _ := mw.CreateFormFile("file", "a.png")
 	_, _ = fw.Write(append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, bytes.Repeat([]byte{1}, 32)...))
 	_ = mw.Close()
@@ -485,7 +496,7 @@ func TestGatechaProtectsAllThreeAnonymousEndpoints(t *testing.T) {
 	if okReg.Code != http.StatusSeeOther {
 		t.Fatalf("valid PoW registration = %d", okReg.Code)
 	}
-	delete(h.cookies, SessionCookie)
+	delete(h.cookies, h.srv.sessionCookieName())
 
 	// 2. Login blocked without valid PoW
 	loginGet := h.do(http.MethodGet, "/login", nil, nil)
@@ -495,7 +506,7 @@ func TestGatechaProtectsAllThreeAnonymousEndpoints(t *testing.T) {
 		"email":    {"u@example.com"},
 		"password": {"StrongPass123"},
 	}, nil)
-	if badLogin.Code != 200 || !strings.Contains(badLogin.Body.String(), "人机验证未完成") || h.cookies[SessionCookie] != nil {
+	if badLogin.Code != 200 || !strings.Contains(badLogin.Body.String(), "人机验证未完成") || h.sessionCookie() != nil {
 		t.Fatalf("login must enforce GateCHA before auth")
 	}
 
@@ -654,7 +665,7 @@ func TestFullBrowserOIDCFlowPublicPKCEAndLogout(t *testing.T) {
 	if logoutPost.Code != http.StatusSeeOther || logoutPost.Header().Get("Location") != "https://spa.example.com/bye?state=ok" {
 		t.Fatalf("POST /logout redirect = %d %q", logoutPost.Code, logoutPost.Header().Get("Location"))
 	}
-	if h.cookies[SessionCookie] != nil {
+	if h.sessionCookie() != nil {
 		t.Fatal("session cookie must be cleared after OIDC logout")
 	}
 }
@@ -789,7 +800,7 @@ func (h *webHarness) UIOptionsCheck(t *testing.T) {
 	}
 
 	spaReq := httptest.NewRequest(http.MethodGet, "/ui/", nil)
-	if sc := h.cookies[SessionCookie]; sc != nil {
+	if sc := h.sessionCookie(); sc != nil {
 		spaReq.AddCookie(sc)
 	}
 	spaRoot := httptest.NewRecorder()
@@ -928,7 +939,7 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 	recoveryCodes := confirmBody.RecoveryCodes
 
 	// Privileged window enforcement on sensitive TOTP action.
-	aliceSess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.cookies[SessionCookie].Value)
+	aliceSess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.sessionCookie().Value)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -974,7 +985,7 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 	if loginPost.Code != http.StatusSeeOther || !strings.HasSuffix(loginPost.Header().Get("Location"), "/mfa") {
 		t.Fatalf("expected redirect to /mfa, got %d %q", loginPost.Code, loginPost.Header().Get("Location"))
 	}
-	if h.cookies[MFACookie] == nil || h.cookies[SessionCookie] != nil {
+	if h.mfaCookie() == nil || h.sessionCookie() != nil {
 		t.Fatalf("MFA login must set %s cookie without minting %s", MFACookie, SessionCookie)
 	}
 
@@ -995,7 +1006,7 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		"mode": {"totp"},
 		"code": {confirmCode},
 	}, nil)
-	if mfaReplay.Code != 200 || h.cookies[SessionCookie] != nil {
+	if mfaReplay.Code != 200 || h.sessionCookie() != nil {
 		t.Fatalf("replaying confirmation TOTP code must fail without session: %d", mfaReplay.Code)
 	}
 
@@ -1010,7 +1021,7 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 	if mfaOK.Code != http.StatusSeeOther || !strings.Contains(mfaOK.Header().Get("Location"), "/consent?auth_req=") {
 		t.Fatalf("POST /mfa valid TOTP = %d %q", mfaOK.Code, mfaOK.Header().Get("Location"))
 	}
-	if h.cookies[SessionCookie] == nil || h.cookies[MFACookie] != nil {
+	if h.sessionCookie() == nil || h.mfaCookie() != nil {
 		t.Fatalf("valid MFA must clear %s and issue %s", MFACookie, SessionCookie)
 	}
 
@@ -1064,7 +1075,7 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		"mode": {"totp"},
 		"code": {loginCode},
 	}, nil)
-	if mfaReplay2.Code != 200 || h.cookies[SessionCookie] != nil {
+	if mfaReplay2.Code != 200 || h.sessionCookie() != nil {
 		t.Fatalf("same-window TOTP replay across logins must fail")
 	}
 
@@ -1075,17 +1086,17 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		"mode":          {"recovery"},
 		"recovery_code": {dirtyRC},
 	}, nil)
-	if rcOK.Code != http.StatusSeeOther || h.cookies[SessionCookie] == nil {
+	if rcOK.Code != http.StatusSeeOther || h.sessionCookie() == nil {
 		t.Fatalf("recovery code login failed: %d", rcOK.Code)
 	}
-	aliceActiveCookie := h.cookies[SessionCookie]
+	aliceActiveCookie := h.sessionCookie()
 	sessRC, _, err := h.srv.Auth.AuthenticateSession(ctx, aliceActiveCookie.Value)
 	if err != nil || sessRC.AAL != "aal2" || len(sessRC.AMR) != 2 || sessRC.AMR[1] != "recovery" {
 		t.Fatalf("unexpected recovery session: %+v, %v", sessRC, err)
 	}
 
 	// Clear only client cookie jar so Alice's session stays active in DB while checking reuse + admin reset.
-	delete(h.cookies, SessionCookie)
+	delete(h.cookies, h.srv.sessionCookieName())
 	lgPage3 := h.do(http.MethodGet, "/login", nil, nil)
 	_ = h.do(http.MethodPost, "/login", url.Values{
 		"csrf":     {extractCSRF(t, lgPage3.Body.String())},
@@ -1098,12 +1109,12 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		"mode":          {"recovery"},
 		"recovery_code": {recoveryCodes[0]},
 	}, nil)
-	if rcReplay.Code != 200 || h.cookies[SessionCookie] != nil {
+	if rcReplay.Code != 200 || h.sessionCookie() != nil {
 		t.Fatalf("replaying used recovery code must fail")
 	}
 
 	// 5. Admin inspects Alice and resets MFA -> revokes active session and allows direct login.
-	delete(h.cookies, MFACookie)
+	delete(h.cookies, h.srv.mfaCookieName())
 	admLoginPage := h.do(http.MethodGet, "/login", nil, nil)
 	_ = h.do(http.MethodPost, "/login", url.Values{
 		"csrf":     {extractCSRF(t, admLoginPage.Body.String())},
@@ -1133,7 +1144,7 @@ func TestEndToEndTOTPAndOIDCMFA(t *testing.T) {
 		"email":    {"alice@example.com"},
 		"password": {"AlicePass123"},
 	}, nil)
-	if directLogin.Code != http.StatusSeeOther || !strings.HasSuffix(directLogin.Header().Get("Location"), "/welcome") || h.cookies[SessionCookie] == nil {
+	if directLogin.Code != http.StatusSeeOther || !strings.HasSuffix(directLogin.Header().Get("Location"), "/welcome") || h.sessionCookie() == nil {
 		t.Fatalf("Alice should log in directly after admin MFA reset: %d %q", directLogin.Code, directLogin.Header().Get("Location"))
 	}
 }
@@ -1433,7 +1444,7 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		"auth_req":     authReqID,
 		"credential":   pkAuth.assertJSON(t, waChal, true, 2),
 	}, map[string]string{"X-CSRF-Token": loginCSRF})
-	if waFinish.Code != 200 || h.cookies[SessionCookie] == nil {
+	if waFinish.Code != 200 || h.sessionCookie() == nil {
 		t.Fatalf("POST /webauthn/login/finish = %d: %s", waFinish.Code, waFinish.Body.String())
 	}
 	var waFinResp struct {
@@ -1480,7 +1491,7 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		"email":    {"bob@example.com"},
 		"password": {"BobPass123"},
 	}, nil)
-	if pwRes.Code != http.StatusSeeOther || !strings.HasSuffix(pwRes.Header().Get("Location"), "/mfa") || h.cookies[MFACookie] == nil || h.cookies[SessionCookie] != nil {
+	if pwRes.Code != http.StatusSeeOther || !strings.HasSuffix(pwRes.Header().Get("Location"), "/mfa") || h.mfaCookie() == nil || h.sessionCookie() != nil {
 		t.Fatalf("expected /mfa challenge without session: %d %q", pwRes.Code, pwRes.Header().Get("Location"))
 	}
 
@@ -1498,10 +1509,10 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		"challenge_id": mfaChID,
 		"credential":   skAuth.assertJSON(t, mfaChal, false, 11),
 	}, map[string]string{"X-CSRF-Token": mfaCSRF})
-	if mfaFinish.Code != 200 || h.cookies[SessionCookie] == nil || h.cookies[MFACookie] != nil {
+	if mfaFinish.Code != 200 || h.sessionCookie() == nil || h.mfaCookie() != nil {
 		t.Fatalf("POST /mfa/webauthn/finish failed = %d: %s", mfaFinish.Code, mfaFinish.Body.String())
 	}
-	mfaSess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.cookies[SessionCookie].Value)
+	mfaSess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.sessionCookie().Value)
 	if err != nil || mfaSess.AAL != "aal2" || len(mfaSess.AMR) != 2 || mfaSess.AMR[0] != "pwd" || mfaSess.AMR[1] != "hwk" {
 		t.Fatalf("unexpected MFA security key session: %+v, %v", mfaSess, err)
 	}
@@ -1523,7 +1534,7 @@ func TestEndToEndPasskeyAndWebAuthnMFA(t *testing.T) {
 		"challenge_id": mfaChID2,
 		"credential":   skAuth.assertJSON(t, mfaChal2, false, 11),
 	}, map[string]string{"X-CSRF-Token": mfaCSRF2})
-	if cloneFinish.Code != http.StatusBadRequest || !strings.Contains(cloneFinish.Body.String(), "克隆") || h.cookies[SessionCookie] != nil {
+	if cloneFinish.Code != http.StatusBadRequest || !strings.Contains(cloneFinish.Body.String(), "克隆") || h.sessionCookie() != nil {
 		t.Fatalf("expected 400 clone error without session, got %d: %s", cloneFinish.Code, cloneFinish.Body.String())
 	}
 
@@ -1626,7 +1637,7 @@ func TestSettingsReauthDialogAndWebAuthn(t *testing.T) {
 	csrf := h.bootstrapCSRF(t)
 
 	// Expire the privileged window on the active session.
-	sess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.cookies[SessionCookie].Value)
+	sess, _, err := h.srv.Auth.AuthenticateSession(ctx, h.sessionCookie().Value)
 	if err != nil {
 		t.Fatalf("AuthenticateSession: %v", err)
 	}
@@ -2027,9 +2038,10 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 		"password": "StrongPass123",
 		"altcha":   "valid-pow",
 	}, map[string]string{"X-CSRF-Token": csrf})
-	if okReg.Code != http.StatusCreated || h.cookies[SessionCookie] == nil {
+	if okReg.Code != http.StatusCreated || h.sessionCookie() == nil {
 		t.Fatalf("POST /api/v1/auth/registration = %d %s", okReg.Code, okReg.Body.String())
 	}
+	csrf = h.csrfCookie().Value
 
 	// Create PKCE client
 	clResp := h.doJSON(http.MethodPost, "/api/v1/admin/clients", map[string]any{
@@ -2052,9 +2064,10 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 	// Enable email verification policy and create user Alice via /api/v1/auth/registration
 	_ = h.srv.Auth.SetSitePolicy(ctx, true, true)
 	out1 := h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
-	if out1.Code != http.StatusOK || h.cookies[SessionCookie] != nil {
+	if out1.Code != http.StatusOK || h.sessionCookie() != nil {
 		t.Fatalf("POST /api/v1/auth/logout = %d %s", out1.Code, out1.Body.String())
 	}
+	csrf = h.csrfCookie().Value
 
 	aliceReg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
 		"email":    "alice@example.com",
@@ -2065,11 +2078,13 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 	var aliceRegBody struct {
 		NeedsVerification bool   `json:"needs_verification"`
 		Redirect          string `json:"redirect"`
+		CSRFToken         string `json:"csrf_token"`
 	}
 	mustDecodeJSON(t, aliceReg, &aliceRegBody)
 	if aliceReg.Code != http.StatusCreated || !aliceRegBody.NeedsVerification || !strings.Contains(aliceRegBody.Redirect, "/verification") {
 		t.Fatalf("expected verification redirect for Alice, got %d %+v", aliceReg.Code, aliceRegBody)
 	}
+	csrf = aliceRegBody.CSRFToken
 
 	// Verification resend + confirm via /api/v1/auth/verification/*
 	flowVerif := h.do(http.MethodGet, "/api/v1/auth/flow?kind=verification", nil, nil)
@@ -2114,6 +2129,7 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 
 	// 2. Logout -> login via /api/v1/auth/login -> mfa_required -> /api/v1/auth/mfa/totp
 	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	csrf = h.csrfCookie().Value
 	now = now.Add(35 * time.Second)
 
 	apiLogin := h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
@@ -2122,13 +2138,15 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 		"altcha":   "valid-pow",
 	}, map[string]string{"X-CSRF-Token": csrf})
 	var loginBody struct {
-		Status   string `json:"status"`
-		Redirect string `json:"redirect"`
+		Status    string `json:"status"`
+		Redirect  string `json:"redirect"`
+		CSRFToken string `json:"csrf_token"`
 	}
 	mustDecodeJSON(t, apiLogin, &loginBody)
-	if apiLogin.Code != http.StatusOK || loginBody.Status != "mfa_required" || h.cookies[MFACookie] == nil {
+	if apiLogin.Code != http.StatusOK || loginBody.Status != "mfa_required" || h.mfaCookie() == nil {
 		t.Fatalf("expected mfa_required, got %d %+v", apiLogin.Code, loginBody)
 	}
+	csrf = loginBody.CSRFToken
 
 	mfaFlow := h.do(http.MethodGet, "/api/v1/auth/flow?kind=mfa", nil, nil)
 	if mfaFlow.Code != http.StatusOK || !strings.Contains(mfaFlow.Body.String(), `"mfa_has_totp":true`) {
@@ -2138,12 +2156,14 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 	mfaTOTP := h.doJSON(http.MethodPost, "/api/v1/auth/mfa/totp", map[string]any{
 		"code": totpCode2,
 	}, map[string]string{"X-CSRF-Token": csrf})
-	if mfaTOTP.Code != http.StatusOK || h.cookies[SessionCookie] == nil || h.cookies[MFACookie] != nil {
+	if mfaTOTP.Code != http.StatusOK || h.sessionCookie() == nil || h.mfaCookie() != nil {
 		t.Fatalf("POST /api/v1/auth/mfa/totp = %d %s", mfaTOTP.Code, mfaTOTP.Body.String())
 	}
+	csrf = h.csrfCookie().Value
 
 	// 3. Logout -> Passkey login via /api/v1/auth/passkey/* + OIDC /api/v1/auth/consent
 	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	csrf = h.csrfCookie().Value
 
 	verifier := "api-auth-pkce-verifier-0123456789abcdef"
 	sum := sha256.Sum256([]byte(verifier))
@@ -2172,6 +2192,7 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 	if pkLoginFin.Code != http.StatusOK || !strings.Contains(pkLoginFin.Body.String(), "/consent?auth_req=") {
 		t.Fatalf("passkey finish = %d %s", pkLoginFin.Code, pkLoginFin.Body.String())
 	}
+	csrf = h.csrfCookie().Value
 
 	consentFlow := h.do(http.MethodGet, "/api/v1/auth/flow?kind=consent&auth_req="+url.QueryEscape(authReqID), nil, nil)
 	if consentFlow.Code != http.StatusOK || !strings.Contains(consentFlow.Body.String(), `"client_name":"SDK App"`) {
@@ -2516,6 +2537,7 @@ func TestM3GroupsACLSessionsConsentsInvitesAndPasskeyReauth(t *testing.T) {
 
 	// Logout owner and register Bob using invite link
 	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	csrf = h.csrfCookie().Value
 
 	// SSR registration page with valid invite shows registration form even though registration_enabled=false
 	invPage := h.do(http.MethodGet, "/registration?invite="+url.QueryEscape(invCreated.Token), nil, nil)
@@ -2532,6 +2554,7 @@ func TestM3GroupsACLSessionsConsentsInvitesAndPasskeyReauth(t *testing.T) {
 	if bobReg.Code != http.StatusCreated {
 		t.Fatalf("invited registration failed = %d %s", bobReg.Code, bobReg.Body.String())
 	}
+	csrf = h.csrfCookie().Value
 	var bobRegBody struct {
 		NeedsVerification bool `json:"needs_verification"`
 	}
@@ -2617,6 +2640,7 @@ func TestM3GroupsACLSessionsConsentsInvitesAndPasskeyReauth(t *testing.T) {
 		"email":    "bob@example.com",
 		"password": "BobPassword123",
 	}, map[string]string{"X-CSRF-Token": csrf})
+	csrf = h.csrfCookie().Value
 	sessList := h.do(http.MethodGet, "/api/v1/me/sessions", nil, nil)
 	var sessBody struct {
 		Items []struct {
@@ -2648,6 +2672,7 @@ func TestM3GroupsACLSessionsConsentsInvitesAndPasskeyReauth(t *testing.T) {
 
 	// 8. Admin role promotion & ACL denial on /consent when user is NOT in allowed group
 	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
+	csrf = h.csrfCookie().Value
 	_ = h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
 		"email":    "owner@example.com",
 		"password": "StrongPass123",
@@ -2698,7 +2723,7 @@ func TestMilestone4EndToEndFlows(t *testing.T) {
 	// Disabled by default -> 403 email_login_disabled
 	disResp := h.doJSON(http.MethodPost, "/api/v1/auth/email-login/request", map[string]any{
 		"email": "owner@example.com",
-	}, map[string]string{"X-CSRF-Token": csrf})
+	}, map[string]string{"X-CSRF-Token": admCSRF})
 	if disResp.Code != http.StatusForbidden || decodeAPIError(t, disResp) != "email_login_disabled" {
 		t.Fatalf("expected 403 email_login_disabled, got %d %s", disResp.Code, disResp.Body.String())
 	}
@@ -2831,7 +2856,7 @@ func TestMilestone4EndToEndFlows(t *testing.T) {
 	if getMagic.Code != http.StatusOK || !strings.Contains(getMagic.Body.String(), "email-magic-confirm") {
 		t.Fatalf("GET magic confirm page = %d %s", getMagic.Code, getMagic.Body.String())
 	}
-	if _, ok := h.cookies[SessionCookie]; ok {
+	if h.sessionCookie() != nil {
 		t.Fatal("GET magic link page must NOT issue session cookie")
 	}
 

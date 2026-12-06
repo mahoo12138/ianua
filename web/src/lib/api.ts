@@ -427,6 +427,15 @@ async function request<T>(
       errObj?.fields
     );
   }
+  if (
+    data &&
+    typeof data === "object" &&
+    "csrf_token" in data &&
+    typeof (data as { csrf_token?: unknown }).csrf_token === "string" &&
+    (data as { csrf_token: string }).csrf_token
+  ) {
+    setCsrfToken((data as { csrf_token: string }).csrf_token);
+  }
   return data as T;
 }
 

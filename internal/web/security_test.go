@@ -802,3 +802,120 @@ func TestSecurityItem9OIDCBoundariesAndRedirectSafe(t *testing.T) {
 		t.Fatalf("post-logout URI with unexpected query param should be rejected, got %q", got)
 	}
 }
+
+// TestSecurityItem10TransportCookiesAndCSRFBinding verifies audit item #10:
+// - HTTPS mode sets Strict-Transport-Security and uses __Host- cookie prefixes with Secure+Path=/+no Domain.
+// - HTTP mode omits HSTS and uses unprefixed cookie names.
+// - Mutating requests missing Origin/Referer/Sec-Fetch-Site or sending Sec-Fetch-Site: same-site are rejected.
+// - Forged/unsigned CSRF cookie values and pre-login/cross-session CSRF tokens are rejected.
+func TestSecurityItem10TransportCookiesAndCSRFBinding(t *testing.T) {
+	h := newWebHarness(t, false)
+
+	// 1. HTTPS mode emits HSTS and __Host- CSRF cookie.
+	bootRR := h.do(http.MethodGet, "/api/v1/bootstrap", nil, nil)
+	if bootRR.Code != http.StatusOK {
+		t.Fatalf("bootstrap = %d", bootRR.Code)
+	}
+	if hsts := bootRR.Header().Get("Strict-Transport-Security"); !strings.Contains(hsts, "max-age=31536000") {
+		t.Fatalf("missing or weak HSTS header under HTTPS: %q", hsts)
+	}
+	csrfCookie := h.csrfCookie()
+	if csrfCookie == nil || csrfCookie.Name != "__Host-ianua_csrf" || !csrfCookie.Secure || csrfCookie.Path != "/" || csrfCookie.Domain != "" {
+		t.Fatalf("unexpected CSRF cookie under HTTPS: %+v", csrfCookie)
+	}
+	anonCSRF := csrfCookie.Value
+
+	// 2. Origin / Sec-Fetch-Site / Referer enforcement on mutating requests.
+	sendRawMutation := func(headers map[string]string, csrfTok string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfTok)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		for _, c := range h.cookies {
+			if c.MaxAge >= 0 {
+				req.AddCookie(c)
+			}
+		}
+		rr := httptest.NewRecorder()
+		h.handler.ServeHTTP(rr, req)
+		return rr
+	}
+	// Missing Origin, Referer, and Sec-Fetch-Site must be rejected (403 origin_mismatch).
+	if rr := sendRawMutation(nil, anonCSRF); rr.Code != http.StatusForbidden || decodeAPIError(t, rr) != "origin_mismatch" {
+		t.Fatalf("mutation with no Origin/Referer/Sec-Fetch-Site = %d %s, want 403 origin_mismatch", rr.Code, rr.Body.String())
+	}
+	// Sibling subdomain Sec-Fetch-Site: same-site must be rejected.
+	if rr := sendRawMutation(map[string]string{
+		"Origin":         "https://id.example.com",
+		"Sec-Fetch-Site": "same-site",
+	}, anonCSRF); rr.Code != http.StatusForbidden || decodeAPIError(t, rr) != "origin_mismatch" {
+		t.Fatalf("mutation with Sec-Fetch-Site=same-site = %d %s, want 403 origin_mismatch", rr.Code, rr.Body.String())
+	}
+	// Matching Referer fallback works when Origin is omitted.
+	if rr := sendRawMutation(map[string]string{
+		"Referer": "https://id.example.com/settings",
+	}, anonCSRF); rr.Code != http.StatusOK {
+		t.Fatalf("mutation with same-origin Referer = %d %s, want 200", rr.Code, rr.Body.String())
+	}
+	// Re-sync anonCSRF since logout rotated it.
+	anonCSRF = h.bootstrapCSRF(t)
+
+	// 3. Forged/unsigned double-submit cookie (cookie-tossing attack) must be rejected.
+	forged := strings.Repeat("a", 48) + "." + strings.Repeat("b", 64)
+	forgedReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{}`))
+	forgedReq.Header.Set("Content-Type", "application/json")
+	forgedReq.Header.Set("Origin", "https://id.example.com")
+	forgedReq.Header.Set("X-CSRF-Token", forged)
+	forgedReq.AddCookie(&http.Cookie{Name: "__Host-ianua_csrf", Value: forged})
+	forgedRR := httptest.NewRecorder()
+	h.handler.ServeHTTP(forgedRR, forgedReq)
+	if forgedRR.Code != http.StatusForbidden || decodeAPIError(t, forgedRR) != "csrf_invalid" {
+		t.Fatalf("forged CSRF cookie = %d %s, want 403 csrf_invalid", forgedRR.Code, forgedRR.Body.String())
+	}
+
+	// 4. Register user -> session cookie uses __Host-ianua_session and pre-login anonCSRF cannot be reused!
+	reg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "sec10@example.com",
+		"name":     "Sec10",
+		"password": "Sec10Password123!",
+	}, map[string]string{"X-CSRF-Token": anonCSRF})
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("reg = %d %s", reg.Code, reg.Body.String())
+	}
+	sessCookie := h.sessionCookie()
+	if sessCookie == nil || sessCookie.Name != "__Host-ianua_session" || !sessCookie.Secure || !sessCookie.HttpOnly {
+		t.Fatalf("unexpected session cookie under HTTPS: %+v", sessCookie)
+	}
+
+	// Attempting to reuse pre-login anonCSRF cookie + header with authenticated session must fail!
+	replayReq := httptest.NewRequest(http.MethodPatch, "/api/v1/me/profile", strings.NewReader(`{"email":"sec10@example.com","name":"Hacked"}`))
+	replayReq.Header.Set("Content-Type", "application/json")
+	replayReq.Header.Set("Origin", "https://id.example.com")
+	replayReq.Header.Set("X-CSRF-Token", anonCSRF)
+	replayReq.AddCookie(sessCookie)
+	replayReq.AddCookie(&http.Cookie{Name: "__Host-ianua_csrf", Value: anonCSRF})
+	replayRR := httptest.NewRecorder()
+	h.handler.ServeHTTP(replayRR, replayReq)
+	if replayRR.Code != http.StatusForbidden || decodeAPIError(t, replayRR) != "csrf_invalid" {
+		t.Fatalf("pre-login CSRF token replayed on authenticated session = %d %s, want 403 csrf_invalid", replayRR.Code, replayRR.Body.String())
+	}
+
+	// 5. HTTP mode omits HSTS and uses unprefixed cookie names.
+	h.cfg.PublicBaseURL = "http://localhost:3000"
+	httpBoot := httptest.NewRecorder()
+	h.handler.ServeHTTP(httpBoot, httptest.NewRequest(http.MethodGet, "/api/v1/bootstrap", nil))
+	if hsts := httpBoot.Header().Get("Strict-Transport-Security"); hsts != "" {
+		t.Fatalf("HTTP mode should not emit HSTS, got %q", hsts)
+	}
+	foundUnprefixed := false
+	for _, c := range httpBoot.Result().Cookies() {
+		if c.Name == CSRFCookie && !c.Secure {
+			foundUnprefixed = true
+		}
+	}
+	if !foundUnprefixed {
+		t.Fatalf("HTTP mode should issue unprefixed non-Secure %s cookie, got %+v", CSRFCookie, httpBoot.Result().Cookies())
+	}
+}

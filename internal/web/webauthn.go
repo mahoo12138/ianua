@@ -83,19 +83,16 @@ func (s *Server) handleWebAuthnLoginFinish(w http.ResponseWriter, r *http.Reques
 	s.audit(r, res.User, "auth.login.passkey", "success", "user", res.User.ID, nil)
 
 	s.clearMFACookie(w)
-	s.setSessionCookie(w, r, res.RawSessionToken)
+	csrf := s.setSessionCookie(w, r, res.RawSessionToken)
 	redirect := s.postLoginTargetURL(res.NeedsVerification, strings.TrimSpace(body.AuthReq), body.ReturnTo)
-	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect})
+	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect, "csrf_token": csrf})
 }
 
 func (s *Server) handleMFAWebAuthnBegin(w http.ResponseWriter, r *http.Request) {
 	if !s.verifyJSONWriteGuard(w, r) {
 		return
 	}
-	rawTok := ""
-	if c, err := r.Cookie(MFACookie); err == nil {
-		rawTok = c.Value
-	}
+	rawTok := s.readMFACookie(r)
 	chID, opts, err := s.Auth.BeginMFAWebAuthn(r.Context(), rawTok, s.clientIP(r))
 	if err != nil {
 		if errors.Is(err, auth.ErrMFAChallengeInvalid) {
@@ -119,10 +116,7 @@ func (s *Server) handleMFAWebAuthnFinish(w http.ResponseWriter, r *http.Request)
 	if !s.verifyJSONWriteGuard(w, r) {
 		return
 	}
-	rawTok := ""
-	if c, err := r.Cookie(MFACookie); err == nil {
-		rawTok = c.Value
-	}
+	rawTok := s.readMFACookie(r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxWebAuthnJSONBytes)
 	var body waMFABeginFinishReq
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -153,8 +147,8 @@ func (s *Server) handleMFAWebAuthnFinish(w http.ResponseWriter, r *http.Request)
 	s.audit(r, done.User, "auth.mfa.webauthn", "success", "user", done.User.ID, nil)
 
 	s.clearMFACookie(w)
-	s.setSessionCookie(w, r, done.RawSessionToken)
+	csrf := s.setSessionCookie(w, r, done.RawSessionToken)
 	needsVerif := s.Auth.EmailVerificationEnabled(ctx) && done.User.EmailVerifiedAt == nil
 	redirect := s.postLoginTargetURL(needsVerif, done.OIDCReqID, done.ReturnTo)
-	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect})
+	s.writeJSON(w, http.StatusOK, map[string]any{"redirect": redirect, "csrf_token": csrf})
 }

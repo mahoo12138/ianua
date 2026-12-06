@@ -229,8 +229,8 @@ func (s *Server) handleAPIMePassword(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	s.audit(r, user, "me.password.change", "success", "user", user.ID, nil)
-	s.setSessionCookie(w, r, newTok)
-	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	csrf := s.setSessionCookie(w, r, newTok)
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf_token": csrf})
 }
 
 func (s *Server) handleAPIMeTOTPBegin(w http.ResponseWriter, r *http.Request, sess *store.Session, user *store.User) {

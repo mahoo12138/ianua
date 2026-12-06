@@ -58,6 +58,7 @@ type Config struct {
 	aeadKey       [32]byte
 	oidcCryptoKey [32]byte
 	sessionSecret [32]byte
+	csrfSecret    [32]byte
 
 	// Optional outbound allowlist CIDRs for self-hosted internal SMTP/S3/GateCHA services.
 	OutboundAllowCIDRs []netip.Prefix
@@ -125,6 +126,7 @@ func Load() (*Config, error) {
 		aeadKey:                  icrypto.DeriveKey(masterBytes, "ianua/aead-v1"),
 		oidcCryptoKey:            icrypto.DeriveKey(masterBytes, "ianua/oidc-v1"),
 		sessionSecret:            icrypto.DeriveKey(masterBytes, "ianua/cookie-v1"),
+		csrfSecret:               icrypto.DeriveKey(masterBytes, "ianua/csrf-v1"),
 	}
 	return cfg, nil
 }
@@ -167,6 +169,7 @@ func (c *Config) IsInsecureIssuer() bool {
 func (c *Config) AEADKey() [32]byte       { return c.aeadKey }
 func (c *Config) OIDCCryptoKey() [32]byte { return c.oidcCryptoKey }
 func (c *Config) SessionSecret() [32]byte { return c.sessionSecret }
+func (c *Config) CSRFSecret() [32]byte    { return c.csrfSecret }
 
 // RPID returns WEBAUTHN_RP_ID or the hostname extracted from PublicBaseURL.
 func (c *Config) RPID() string {

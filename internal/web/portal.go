@@ -338,10 +338,7 @@ func (s *Server) redirectAfterLogin(w http.ResponseWriter, r *http.Request, need
 
 func (s *Server) handleMFA(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	rawTok := ""
-	if c, err := r.Cookie(MFACookie); err == nil {
-		rawTok = c.Value
-	}
+	rawTok := s.readMFACookie(r)
 
 	renderMFAPage := func(ch *store.MFAChallenge, u *store.User, mode, errMsg string) {
 		hasTOTP := s.Auth.IsTOTPEnabled(ctx, u.ID)
@@ -712,8 +709,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, actor := s.currentSession(r)
-		if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
-			_ = s.Auth.LogoutSession(r.Context(), c.Value)
+		if rawSess := s.readSessionCookie(r); rawSess != "" {
+			_ = s.Auth.LogoutSession(r.Context(), rawSess)
 		}
 		if actor != nil {
 			s.audit(r, actor, "auth.logout", "success", "user", actor.ID, nil)

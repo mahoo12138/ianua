@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -58,6 +59,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Cache-Control", "no-store, must-revalidate")
 		h.Set("Content-Security-Policy", s.buildCSPHeader(nonce))
+		if s.Cfg.SecureCookies() {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -97,26 +101,61 @@ func (s *Server) buildCSPHeader(nonce string) string {
 	}, "; ")
 }
 
+func (s *Server) sessionCookieName() string {
+	if s.Cfg.SecureCookies() {
+		return "__Host-" + SessionCookie
+	}
+	return SessionCookie
+}
+
+func (s *Server) csrfCookieName() string {
+	if s.Cfg.SecureCookies() {
+		return "__Host-" + CSRFCookie
+	}
+	return CSRFCookie
+}
+
+func (s *Server) mfaCookieName() string {
+	if s.Cfg.SecureCookies() {
+		return "__Host-" + MFACookie
+	}
+	return MFACookie
+}
+
+func (s *Server) readSessionCookie(r *http.Request) string {
+	if c, err := r.Cookie(s.sessionCookieName()); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+func (s *Server) readMFACookie(r *http.Request) string {
+	if c, err := r.Cookie(s.mfaCookieName()); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
 func (s *Server) currentSession(r *http.Request) (*store.Session, *store.User) {
-	c, err := r.Cookie(SessionCookie)
-	if err != nil || c.Value == "" {
+	rawTok := s.readSessionCookie(r)
+	if rawTok == "" {
 		return nil, nil
 	}
-	sess, user, err := s.Auth.AuthenticateSession(r.Context(), c.Value)
+	sess, user, err := s.Auth.AuthenticateSession(r.Context(), rawTok)
 	if err != nil {
 		return nil, nil
 	}
 	return sess, user
 }
 
-func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string) {
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string) string {
 	ctx := context.Background()
 	if r != nil {
 		ctx = r.Context()
 	}
 	_, maxHours := s.Auth.SessionPolicy(ctx)
 	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
+		Name:     s.sessionCookieName(),
 		Value:    rawToken,
 		Path:     "/",
 		HttpOnly: true,
@@ -124,11 +163,12 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, rawTok
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   maxHours * 3600,
 	})
+	return s.issueCSRFCookie(w, rawToken)
 }
 
-func (s *Server) clearSessionCookie(w http.ResponseWriter) {
+func (s *Server) expireCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
+		Name:     name,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
@@ -138,9 +178,17 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 	})
 }
 
+func (s *Server) clearSessionCookie(w http.ResponseWriter) string {
+	s.expireCookie(w, s.sessionCookieName())
+	if s.Cfg.SecureCookies() {
+		s.expireCookie(w, SessionCookie)
+	}
+	return s.issueCSRFCookie(w, "")
+}
+
 func (s *Server) setMFACookie(w http.ResponseWriter, rawToken string) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     MFACookie,
+		Name:     s.mfaCookieName(),
 		Value:    rawToken,
 		Path:     "/",
 		HttpOnly: true,
@@ -151,15 +199,10 @@ func (s *Server) setMFACookie(w http.ResponseWriter, rawToken string) {
 }
 
 func (s *Server) clearMFACookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     MFACookie,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   s.Cfg.SecureCookies(),
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	s.expireCookie(w, s.mfaCookieName())
+	if s.Cfg.SecureCookies() {
+		s.expireCookie(w, MFACookie)
+	}
 }
 
 func (s *Server) AuthSessionMaxAge() interface{ Seconds() float64 } {
@@ -170,16 +213,43 @@ type sessionTTLHelper struct{}
 
 func (sessionTTLHelper) Seconds() float64 { return 24 * 3600 }
 
-func (s *Server) csrfToken(w http.ResponseWriter, r *http.Request) string {
-	if c, err := r.Cookie(CSRFCookie); err == nil && len(c.Value) >= 32 {
-		return c.Value
+func (s *Server) csrfSubjectForToken(rawSessionToken string) string {
+	if rawSessionToken == "" {
+		return "anon"
 	}
-	v, err := icrypto.RandomHex(24)
+	return "sess:" + icrypto.SHA256Hex(rawSessionToken)
+}
+
+func (s *Server) csrfSubject(r *http.Request) string {
+	return s.csrfSubjectForToken(s.readSessionCookie(r))
+}
+
+func (s *Server) signCSRFToken(subject, nonce string) string {
+	key := s.Cfg.CSRFSecret()
+	mac := hmac.New(sha256.New, key[:])
+	mac.Write([]byte(subject))
+	mac.Write([]byte{':'})
+	mac.Write([]byte(nonce))
+	return nonce + "." + hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) verifyCSRFToken(subject, token string) bool {
+	nonce, sigHex, ok := strings.Cut(token, ".")
+	if !ok || len(nonce) < 32 || len(sigHex) != 64 {
+		return false
+	}
+	expected := s.signCSRFToken(subject, nonce)
+	return subtle.ConstantTimeCompare([]byte(token), []byte(expected)) == 1
+}
+
+func (s *Server) issueCSRFCookie(w http.ResponseWriter, rawSessionToken string) string {
+	nonce, err := icrypto.RandomHex(24)
 	if err != nil {
 		return ""
 	}
+	v := s.signCSRFToken(s.csrfSubjectForToken(rawSessionToken), nonce)
 	http.SetCookie(w, &http.Cookie{
-		Name:     CSRFCookie,
+		Name:     s.csrfCookieName(),
 		Value:    v,
 		Path:     "/",
 		HttpOnly: true,
@@ -190,24 +260,37 @@ func (s *Server) csrfToken(w http.ResponseWriter, r *http.Request) string {
 	return v
 }
 
+func (s *Server) csrfToken(w http.ResponseWriter, r *http.Request) string {
+	rawSess := s.readSessionCookie(r)
+	subj := s.csrfSubjectForToken(rawSess)
+	if c, err := r.Cookie(s.csrfCookieName()); err == nil && s.verifyCSRFToken(subj, c.Value) {
+		return c.Value
+	}
+	return s.issueCSRFCookie(w, rawSess)
+}
+
 func (s *Server) originMatches(r *http.Request) bool {
-	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
-		if sfs == "cross-site" {
-			return false
-		}
+	want := originOf(s.Cfg.PublicBaseURL)
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	if sfs != "" && sfs != "same-origin" {
+		return false
 	}
 	if o := strings.TrimSpace(r.Header.Get("Origin")); o != "" {
-		want := originOf(s.Cfg.PublicBaseURL)
-		if want != "" && !strings.EqualFold(o, want) {
-			return false
-		}
+		return want == "" || strings.EqualFold(o, want)
 	}
-	return true
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		refOrigin := originOf(ref)
+		return refOrigin != "" && (want == "" || strings.EqualFold(refOrigin, want))
+	}
+	return sfs == "same-origin"
 }
 
 func (s *Server) csrfOK(r *http.Request) bool {
-	c, err := r.Cookie(CSRFCookie)
+	c, err := r.Cookie(s.csrfCookieName())
 	if err != nil || c.Value == "" {
+		return false
+	}
+	if !s.verifyCSRFToken(s.csrfSubject(r), c.Value) {
 		return false
 	}
 	f := r.Header.Get("X-CSRF-Token")

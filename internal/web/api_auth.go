@@ -228,10 +228,7 @@ func (s *Server) handleAPIAuthFlow(w http.ResponseWriter, r *http.Request) {
 		}
 	case "mfa":
 		d.Title = "两步验证"
-		rawTok := ""
-		if c, err := r.Cookie(MFACookie); err == nil {
-			rawTok = c.Value
-		}
+		rawTok := s.readMFACookie(r)
 		ch, u, err := s.Auth.GetMFAChallenge(ctx, rawTok)
 		if err != nil {
 			s.clearMFACookie(w)
@@ -378,21 +375,23 @@ func (s *Server) handleAPIAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, res.User, "auth.login.password", "success", "user", res.User.ID, map[string]any{"mfa_required": res.MFARequired})
 	if res.MFARequired {
-		s.clearSessionCookie(w)
+		csrf := s.clearSessionCookie(w)
 		s.setMFACookie(w, res.RawMFAToken)
 		s.writeJSON(w, http.StatusOK, map[string]any{
-			"status":   "mfa_required",
-			"redirect": s.Cfg.BasePath + "/mfa",
+			"status":     "mfa_required",
+			"redirect":   s.Cfg.BasePath + "/mfa",
+			"csrf_token": csrf,
 		})
 		return
 	}
 	s.clearMFACookie(w)
-	s.setSessionCookie(w, r, res.RawSessionToken)
+	csrf := s.setSessionCookie(w, r, res.RawSessionToken)
 	target := s.postLoginTargetPath(res.NeedsVerification, authReqID, returnTo)
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "authenticated",
 		"needs_verification": res.NeedsVerification,
 		"redirect":           target,
+		"csrf_token":         csrf,
 	})
 }
 
@@ -465,21 +464,23 @@ func (s *Server) handleAPIAuthEmailLoginConfirm(w http.ResponseWriter, r *http.R
 	}
 	s.audit(r, res.User, action, "success", "user", res.User.ID, map[string]any{"mfa_required": res.MFARequired})
 	if res.MFARequired {
-		s.clearSessionCookie(w)
+		csrf := s.clearSessionCookie(w)
 		s.setMFACookie(w, res.RawMFAToken)
 		s.writeJSON(w, http.StatusOK, map[string]any{
-			"status":   "mfa_required",
-			"redirect": s.Cfg.BasePath + "/mfa",
+			"status":     "mfa_required",
+			"redirect":   s.Cfg.BasePath + "/mfa",
+			"csrf_token": csrf,
 		})
 		return
 	}
 	s.clearMFACookie(w)
-	s.setSessionCookie(w, r, res.RawSessionToken)
+	csrf := s.setSessionCookie(w, r, res.RawSessionToken)
 	target := s.postLoginTargetPath(res.NeedsVerification, authReqID, returnTo)
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "authenticated",
 		"needs_verification": res.NeedsVerification,
 		"redirect":           target,
+		"csrf_token":         csrf,
 	})
 }
 
@@ -530,32 +531,31 @@ func (s *Server) handleAPIAuthPasskeyFinish(w http.ResponseWriter, r *http.Reque
 	}
 	s.audit(r, res.User, "auth.login.passkey", "success", "user", res.User.ID, nil)
 	s.clearMFACookie(w)
-	s.setSessionCookie(w, r, res.RawSessionToken)
+	csrf := s.setSessionCookie(w, r, res.RawSessionToken)
 	redirect := s.postLoginTargetPath(res.NeedsVerification, strings.TrimSpace(body.AuthReq), body.ReturnTo)
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "authenticated",
 		"needs_verification": res.NeedsVerification,
 		"redirect":           redirect,
+		"csrf_token":         csrf,
 	})
 }
 
 func (s *Server) finishAPIAuthMFA(w http.ResponseWriter, r *http.Request, done *auth.MFACompleteResult) {
 	s.clearMFACookie(w)
-	s.setSessionCookie(w, r, done.RawSessionToken)
+	csrf := s.setSessionCookie(w, r, done.RawSessionToken)
 	needsVerif := s.Auth.EmailVerificationEnabled(r.Context()) && done.User.EmailVerifiedAt == nil
 	redirect := s.postLoginTargetPath(needsVerif, done.OIDCReqID, done.ReturnTo)
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "authenticated",
 		"needs_verification": needsVerif,
 		"redirect":           redirect,
+		"csrf_token":         csrf,
 	})
 }
 
 func (s *Server) handleAPIAuthMFATOTP(w http.ResponseWriter, r *http.Request) {
-	rawTok := ""
-	if c, err := r.Cookie(MFACookie); err == nil {
-		rawTok = c.Value
-	}
+	rawTok := s.readMFACookie(r)
 	if rawTok == "" {
 		s.clearMFACookie(w)
 		s.writeDomainError(w, auth.ErrMFAChallengeInvalid)
@@ -581,10 +581,7 @@ func (s *Server) handleAPIAuthMFATOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAPIAuthMFARecovery(w http.ResponseWriter, r *http.Request) {
-	rawTok := ""
-	if c, err := r.Cookie(MFACookie); err == nil {
-		rawTok = c.Value
-	}
+	rawTok := s.readMFACookie(r)
 	if rawTok == "" {
 		s.clearMFACookie(w)
 		s.writeDomainError(w, auth.ErrMFAChallengeInvalid)
@@ -610,10 +607,7 @@ func (s *Server) handleAPIAuthMFARecovery(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleAPIAuthMFAWebAuthnBegin(w http.ResponseWriter, r *http.Request) {
-	rawTok := ""
-	if c, err := r.Cookie(MFACookie); err == nil {
-		rawTok = c.Value
-	}
+	rawTok := s.readMFACookie(r)
 	chID, opts, err := s.Auth.BeginMFAWebAuthn(r.Context(), rawTok, s.clientIP(r))
 	if err != nil {
 		if errors.Is(err, auth.ErrMFAChallengeInvalid) {
@@ -629,10 +623,7 @@ func (s *Server) handleAPIAuthMFAWebAuthnBegin(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleAPIAuthMFAWebAuthnFinish(w http.ResponseWriter, r *http.Request) {
-	rawTok := ""
-	if c, err := r.Cookie(MFACookie); err == nil {
-		rawTok = c.Value
-	}
+	rawTok := s.readMFACookie(r)
 	var body waMFABeginFinishReq
 	if !s.decodeJSONBody(w, r, maxWebAuthnJSONBytes, &body) {
 		return
@@ -681,12 +672,13 @@ func (s *Server) handleAPIAuthRegistration(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.audit(r, res.User, "auth.register", "success", "user", res.User.ID, map[string]any{"invited": strings.TrimSpace(body.Invite) != ""})
-	s.setSessionCookie(w, r, res.RawSessionToken)
+	csrf := s.setSessionCookie(w, r, res.RawSessionToken)
 	redirect := s.postLoginTargetPath(res.NeedsVerification, strings.TrimSpace(body.AuthReq), body.ReturnTo)
 	s.writeJSON(w, http.StatusCreated, map[string]any{
 		"status":             "authenticated",
 		"needs_verification": res.NeedsVerification,
 		"redirect":           redirect,
+		"csrf_token":         csrf,
 	})
 }
 
@@ -852,13 +844,13 @@ func (s *Server) handleAPIAuthLogout(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body)
 	}
 	_, actor := s.currentSession(r)
-	if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
-		_ = s.Auth.LogoutSession(r.Context(), c.Value)
+	if rawSess := s.readSessionCookie(r); rawSess != "" {
+		_ = s.Auth.LogoutSession(r.Context(), rawSess)
 	}
 	if actor != nil {
 		s.audit(r, actor, "auth.logout", "success", "user", actor.ID, nil)
 	}
-	s.clearSessionCookie(w)
+	csrf := s.clearSessionCookie(w)
 	s.clearMFACookie(w)
 
 	redirect := s.Cfg.BasePath + "/"
@@ -875,7 +867,8 @@ func (s *Server) handleAPIAuthLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"redirect": redirect,
+		"ok":         true,
+		"redirect":   redirect,
+		"csrf_token": csrf,
 	})
 }
