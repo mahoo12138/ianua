@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"ianua/internal/auth"
+	"ianua/internal/safenet"
 	"ianua/internal/store"
 )
 
@@ -464,5 +466,111 @@ func TestSecurityItem3ThemeImportOwnerReauthAndXSS(t *testing.T) {
 	svgRR := h.do(http.MethodGet, "/themes-assets/mc/oak-left.svg", nil, nil)
 	if svgRR.Code != http.StatusOK || svgRR.Header().Get("Content-Security-Policy") != "sandbox" || !strings.HasPrefix(svgRR.Header().Get("Content-Disposition"), "attachment;") {
 		t.Fatalf("built-in svg headers = %d csp=%q cd=%q", svgRR.Code, svgRR.Header().Get("Content-Security-Policy"), svgRR.Header().Get("Content-Disposition"))
+	}
+}
+
+// TestSecurityItem4OutboundSSRFAndRedirectDefense verifies audit item #4:
+// - Configuring loopback / cloud metadata / unapproved private IPs for SMTP, S3, or GateCHA is blocked.
+// - Integration connectivity tests never leak raw upstream response bodies to the API response.
+// - S3 client refuses 3xx redirects.
+func TestSecurityItem4OutboundSSRFAndRedirectDefense(t *testing.T) {
+	h := newWebHarness(t, false)
+	csrf := h.bootstrapCSRF(t)
+
+	reg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner@example.com",
+		"name":     "Owner",
+		"password": "OwnerPass123!",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("reg = %d %s", reg.Code, reg.Body.String())
+	}
+	admCSRF := h.bootstrapCSRF(t)
+
+	// 1. Pre-save SSRF rejections for S3, GateCHA, SMTP.
+	ssrfCases := []struct {
+		name string
+		path string
+		body map[string]any
+	}{
+		{"S3 cloud metadata", "/api/v1/admin/config/s3", map[string]any{"endpoint": "http://169.254.169.254", "bucket": "b"}},
+		{"S3 loopback", "/api/v1/admin/config/s3", map[string]any{"endpoint": "http://127.0.0.1:9000", "bucket": "b"}},
+		{"S3 private RFC1918", "/api/v1/admin/config/s3", map[string]any{"endpoint": "http://10.0.0.5:9000", "bucket": "b"}},
+		{"GateCHA metadata", "/api/v1/admin/config/gatecha", map[string]any{"public_url": "https://cap.example.com", "internal_url": "http://169.254.169.254/latest"}},
+		{"GateCHA localhost", "/api/v1/admin/config/gatecha", map[string]any{"public_url": "https://cap.example.com", "internal_url": "http://localhost:18084"}},
+		{"SMTP loopback", "/api/v1/admin/config/smtp", map[string]any{"smtp_uri": "smtp://127.0.0.1:25/", "smtp_from": "a@example.com"}},
+		{"SMTP cloud metadata", "/api/v1/admin/config/smtp", map[string]any{"smtp_uri": "smtp://169.254.169.254:25/", "smtp_from": "a@example.com"}},
+	}
+	for _, tc := range ssrfCases {
+		rr := h.doJSON(http.MethodPatch, tc.path, tc.body, map[string]string{"X-CSRF-Token": admCSRF})
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got %d %s, want 400", tc.name, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 2. Allowlisted private CIDR allows private S3/GateCHA config, while metadata stays blocked.
+	h.cfg.OutboundAllowCIDRs = safenet.ParseCIDRList("10.0.0.0/8")
+	allowPriv := h.doJSON(http.MethodPatch, "/api/v1/admin/config/s3", map[string]any{
+		"endpoint": "http://10.0.0.5:9000", "bucket": "b", "access_key": "ak", "secret_key": "sk",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if allowPriv.Code != http.StatusOK {
+		t.Fatalf("allowlisted private S3 = %d %s, want 200", allowPriv.Code, allowPriv.Body.String())
+	}
+	stillMeta := h.doJSON(http.MethodPatch, "/api/v1/admin/config/s3", map[string]any{
+		"endpoint": "http://169.254.169.254", "bucket": "b",
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if stillMeta.Code != http.StatusBadRequest {
+		t.Fatalf("metadata must stay blocked even with allowlist: %d %s", stillMeta.Code, stillMeta.Body.String())
+	}
+
+	// 3. GateCHA test endpoint MUST NOT echo raw upstream response body to the client.
+	h.srv.Captcha.Configure("gk_secret", "https://cap.example.com", "https://cap.example.com")
+	h.srv.Captcha.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(strings.NewReader("INTERNAL_SECRET_BANNER_AWS_IAM_CREDS")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	gcTest := h.doJSON(http.MethodPost, "/api/v1/admin/config/gatecha/test", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if gcTest.Code != http.StatusBadRequest {
+		t.Fatalf("gatecha test = %d %s", gcTest.Code, gcTest.Body.String())
+	}
+	if strings.Contains(gcTest.Body.String(), "INTERNAL_SECRET_BANNER") {
+		t.Fatalf("gatecha test leaked raw upstream body: %s", gcTest.Body.String())
+	}
+	if !strings.Contains(gcTest.Body.String(), "HTTP 403") {
+		t.Fatalf("expected sanitized HTTP status in response, got: %s", gcTest.Body.String())
+	}
+
+	// 4. S3 default HTTPClient refuses 3xx redirects without following SigV4-signed requests.
+	redirected := false
+	s3HC := safenet.DefaultPolicy().NewHTTPClient(5 * time.Second)
+	s3HC.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/followed" {
+			redirected = true
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("")),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		}
+		hdr := make(http.Header)
+		hdr.Set("Location", "https://internal.example.com/followed")
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Body:       io.NopCloser(strings.NewReader("")),
+			Header:     hdr,
+			Request:    r,
+		}, nil
+	})
+	h.srv.S3.Configure("https://s3.example.com", "bkt", "us-east-1", "ak", "sk", "")
+	h.srv.S3.HTTPClient = s3HC
+	s3Test := h.doJSON(http.MethodPost, "/api/v1/admin/config/s3/test", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if s3Test.Code != http.StatusBadRequest || redirected || !strings.Contains(s3Test.Body.String(), "重定向") {
+		t.Fatalf("S3 test must reject redirect without following: code=%d redirected=%v body=%s", s3Test.Code, redirected, s3Test.Body.String())
 	}
 }

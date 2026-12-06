@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,8 +16,16 @@ import (
 	"ianua/internal/auth"
 	icrypto "ianua/internal/crypto"
 	iooidc "ianua/internal/oidc"
+	"ianua/internal/safenet"
 	"ianua/internal/store"
 )
+
+func (s *Server) outboundPolicy() *safenet.Policy {
+	if s == nil || s.Cfg == nil {
+		return safenet.DefaultPolicy()
+	}
+	return safenet.NewPolicy(s.Cfg.OutboundAllowCIDRs)
+}
 
 type runtimeConfigResolved struct {
 	smtpURI            string
@@ -242,6 +251,10 @@ func (s *Server) handleAPIAdminConfigSMTPPatch(w http.ResponseWriter, r *http.Re
 			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "SMTP URI 格式无效（仅支持 smtp:// 或 smtps://）。")
 			return
 		}
+		if err := s.outboundPolicy().ValidateHost(u.Hostname()); err != nil {
+			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "SMTP 主机不被出站安全策略允许（默认禁止环回、云元数据及未放行的内网地址）。")
+			return
+		}
 		enc, err := s.encryptSetting(rawURI)
 		if err != nil {
 			s.writeDomainError(w, err)
@@ -287,8 +300,10 @@ func (s *Server) handleAPIAdminConfigSMTPTest(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := s.Auth.Mailer.SendTest(r.Context(), norm); err != nil {
-		s.audit(r, actor, "admin.config.smtp.test", "failure", "config", "smtp", map[string]any{"recipient": norm, "error": err.Error()})
-		s.writeAPIError(w, http.StatusBadRequest, "integration_test_failed", "测试邮件发送失败："+err.Error())
+		log.Printf("admin smtp test failed (actor=%s): %v", actor.Email, err)
+		msg := safenet.SanitizeError(err)
+		s.audit(r, actor, "admin.config.smtp.test", "failure", "config", "smtp", map[string]any{"recipient": norm, "error": msg})
+		s.writeAPIError(w, http.StatusBadRequest, "integration_test_failed", "测试邮件发送失败："+msg)
 		return
 	}
 	s.audit(r, actor, "admin.config.smtp.test", "success", "config", "smtp", map[string]any{"recipient": norm})
@@ -327,6 +342,10 @@ func (s *Server) handleAPIAdminConfigS3Patch(w http.ResponseWriter, r *http.Requ
 	if ep != "" {
 		if _, ok := validateHTTPURL(ep); !ok {
 			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "S3 Endpoint 必须为 http:// 或 https:// URL。")
+			return
+		}
+		if u, err := url.Parse(ep); err != nil || s.outboundPolicy().ValidateHost(u.Hostname()) != nil {
+			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "S3 Endpoint 主机不被出站安全策略允许（默认禁止环回、云元数据及未放行的内网地址）。")
 			return
 		}
 	}
@@ -377,8 +396,10 @@ func (s *Server) handleAPIAdminConfigS3Patch(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleAPIAdminConfigS3Test(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
 	if err := s.S3.TestConnection(r.Context()); err != nil {
-		s.audit(r, actor, "admin.config.s3.test", "failure", "config", "s3", map[string]any{"error": err.Error()})
-		s.writeAPIError(w, http.StatusBadRequest, "integration_test_failed", "S3 连通性测试失败："+err.Error())
+		log.Printf("admin s3 test failed (actor=%s): %v", actor.Email, err)
+		msg := safenet.SanitizeError(err)
+		s.audit(r, actor, "admin.config.s3.test", "failure", "config", "s3", map[string]any{"error": msg})
+		s.writeAPIError(w, http.StatusBadRequest, "integration_test_failed", "S3 连通性测试失败："+msg)
 		return
 	}
 	s.audit(r, actor, "admin.config.s3.test", "success", "config", "s3", nil)
@@ -415,11 +436,19 @@ func (s *Server) handleAPIAdminConfigGatechaPatch(w http.ResponseWriter, r *http
 			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "GateCHA 公网地址必须为 http:// 或 https:// URL。")
 			return
 		}
+		if u, err := url.Parse(pub); err != nil || s.outboundPolicy().ValidateHost(u.Hostname()) != nil {
+			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "GateCHA 公网地址主机不被出站安全策略允许。")
+			return
+		}
 	}
 	intl := strings.TrimRight(strings.TrimSpace(body.InternalURL), "/")
 	if intl != "" {
 		if _, ok := validateHTTPURL(intl); !ok {
 			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "GateCHA 内网地址必须为 http:// 或 https:// URL。")
+			return
+		}
+		if u, err := url.Parse(intl); err != nil || s.outboundPolicy().ValidateHost(u.Hostname()) != nil {
+			s.writeAPIError(w, http.StatusBadRequest, "invalid_request", "GateCHA 内网地址主机不被出站安全策略允许（如需连接内网请配置 OUTBOUND_ALLOW_CIDRS）。")
 			return
 		}
 	}
@@ -455,8 +484,10 @@ func (s *Server) handleAPIAdminConfigGatechaPatch(w http.ResponseWriter, r *http
 
 func (s *Server) handleAPIAdminConfigGatechaTest(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
 	if err := s.Captcha.TestConnection(r.Context()); err != nil {
-		s.audit(r, actor, "admin.config.gatecha.test", "failure", "config", "gatecha", map[string]any{"error": err.Error()})
-		s.writeAPIError(w, http.StatusBadRequest, "integration_test_failed", "GateCHA 连通性检测失败："+err.Error())
+		log.Printf("admin gatecha test failed (actor=%s): %v", actor.Email, err)
+		msg := safenet.SanitizeError(err)
+		s.audit(r, actor, "admin.config.gatecha.test", "failure", "config", "gatecha", map[string]any{"error": msg})
+		s.writeAPIError(w, http.StatusBadRequest, "integration_test_failed", "GateCHA 连通性检测失败："+msg)
 		return
 	}
 	s.audit(r, actor, "admin.config.gatecha.test", "success", "config", "gatecha", nil)

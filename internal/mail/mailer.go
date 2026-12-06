@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"ianua/internal/safenet"
 	"ianua/internal/store"
 )
 
@@ -35,7 +36,7 @@ type Mailer struct {
 }
 
 func New(smtpURI, fromAddr, siteName string, st *store.Store, renderer EmailRenderer) *Mailer {
-	d := &net.Dialer{Timeout: 10 * time.Second}
+	d := safenet.DefaultPolicy().NewDialer(10 * time.Second)
 	return &Mailer{
 		SMTPURI:  strings.TrimSpace(smtpURI),
 		FromAddr: strings.TrimSpace(fromAddr),
@@ -211,7 +212,7 @@ func (m *Mailer) deliverWith(ctx context.Context, smtpURI, fromCfg, siteName, to
 
 	dial := m.DialFunc
 	if dial == nil {
-		d := &net.Dialer{Timeout: 10 * time.Second}
+		d := safenet.DefaultPolicy().NewDialer(10 * time.Second)
 		dial = d.DialContext
 	}
 	conn, err := dial(ctx, "tcp", addr)

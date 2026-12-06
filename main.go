@@ -24,6 +24,7 @@ import (
 	"ianua/internal/mail"
 	iooidc "ianua/internal/oidc"
 	"ianua/internal/s3"
+	"ianua/internal/safenet"
 	"ianua/internal/store"
 	"ianua/internal/ui"
 	"ianua/internal/web"
@@ -72,7 +73,10 @@ func main() {
 		log.Fatalf("加载模板失败: %v", err)
 	}
 
+	outboundPolicy := safenet.NewPolicy(cfg.OutboundAllowCIDRs)
+
 	mailer := mail.New(cfg.SMTPURI, cfg.SMTPFrom, cfg.SiteName, st, renderer)
+	mailer.DialFunc = outboundPolicy.NewDialer(10 * time.Second).DialContext
 	authSvc := auth.NewService(cfg, st, mailer)
 	authSvc.ReconcileOwner(context.Background())
 
@@ -82,7 +86,9 @@ func main() {
 	}
 
 	capVerifier := captcha.New(cfg.GatechaAPIKey, cfg.GatechaPublicURL, cfg.GatechaInternalURL)
+	capVerifier.HTTPClient = outboundPolicy.NewHTTPClient(15 * time.Second)
 	s3Client := s3.New(cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Region, cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3PublicURL)
+	s3Client.HTTPClient = outboundPolicy.NewHTTPClient(30 * time.Second)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
 
 	icrypto "ianua/internal/crypto"
+	"ianua/internal/safenet"
 )
 
 // Config holds all runtime configuration loaded from environment variables.
@@ -54,6 +56,9 @@ type Config struct {
 	aeadKey       [32]byte
 	oidcCryptoKey [32]byte
 	sessionSecret [32]byte
+
+	// Optional outbound allowlist CIDRs for self-hosted internal SMTP/S3/GateCHA services.
+	OutboundAllowCIDRs []netip.Prefix
 
 	// Optional WebAuthn Relying Party overrides (auto-derived from PublicBaseURL when empty).
 	WebAuthnRPID      string
@@ -107,6 +112,7 @@ func Load() (*Config, error) {
 		GatechaAPIKey:            os.Getenv("GATECHA_API_KEY"),
 		GatechaPublicURL:         strings.TrimRight(os.Getenv("GATECHA_PUBLIC_URL"), "/"),
 		GatechaInternalURL:       strings.TrimRight(os.Getenv("GATECHA_INTERNAL_URL"), "/"),
+		OutboundAllowCIDRs:       safenet.ParseCIDRList(os.Getenv("OUTBOUND_ALLOW_CIDRS")),
 		WebAuthnRPID:             strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID")),
 		WebAuthnRPOrigins:        splitCommaList(os.Getenv("WEBAUTHN_RP_ORIGINS")),
 		aeadKey:                  icrypto.DeriveKey(masterBytes, "ianua/aead-v1"),

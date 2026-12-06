@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ianua/internal/safenet"
 )
 
 const (
@@ -53,7 +55,7 @@ func New(endpoint, bucket, region, accessKey, secretKey, publicBase string) *Cli
 		AccessKey:  strings.TrimSpace(accessKey),
 		SecretKey:  strings.TrimSpace(secretKey),
 		PublicBase: strings.TrimRight(strings.TrimSpace(publicBase), "/"),
-		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+		HTTPClient: safenet.DefaultPolicy().NewHTTPClient(30 * time.Second),
 	}
 }
 
@@ -120,11 +122,11 @@ func (c *Client) PublicBaseURL() string {
 }
 
 func (c *Client) Put(key string, body []byte, contentType string) error {
-	return c.do(http.MethodPut, key, body, contentType)
+	return c.do(context.Background(), http.MethodPut, key, body, contentType)
 }
 
 func (c *Client) Delete(key string) error {
-	return c.do(http.MethodDelete, key, nil, "")
+	return c.do(context.Background(), http.MethodDelete, key, nil, "")
 }
 
 // TestConnection verifies S3 credentials and write/delete permissions using a tiny ephemeral probe object.
@@ -133,13 +135,13 @@ func (c *Client) TestConnection(ctx context.Context) error {
 		return err
 	}
 	probeKey := fmt.Sprintf("%s_probe/ping-%d.txt", avatarKeyPrefix, time.Now().UTC().UnixNano())
-	if err := c.Put(probeKey, []byte("ianua-s3-probe"), "text/plain; charset=utf-8"); err != nil {
+	if err := c.do(ctx, http.MethodPut, probeKey, []byte("ianua-s3-probe"), "text/plain; charset=utf-8"); err != nil {
 		return err
 	}
-	return c.Delete(probeKey)
+	return c.do(ctx, http.MethodDelete, probeKey, nil, "")
 }
 
-func (c *Client) do(method, key string, body []byte, contentType string) error {
+func (c *Client) do(ctx context.Context, method, key string, body []byte, contentType string) error {
 	snap := c.snapshot()
 	if !snap.enabled() {
 		return fmt.Errorf("S3 未配置（S3_ENDPOINT/S3_BUCKET/密钥）")
@@ -174,7 +176,7 @@ func (c *Client) do(method, key string, body []byte, contentType string) error {
 	stringToSign := "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + hex.EncodeToString(sum[:])
 
 	sig := hex.EncodeToString(hmacSHA256(signingKey(snap.secretKey, dateStamp, snap.region), []byte(stringToSign)))
-	req, err := http.NewRequest(method, target.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), nil)
 	if err != nil {
 		return err
 	}
@@ -192,7 +194,7 @@ func (c *Client) do(method, key string, body []byte, contentType string) error {
 
 	hc := snap.httpClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		hc = safenet.DefaultPolicy().NewHTTPClient(30 * time.Second)
 	}
 	res, err := hc.Do(req)
 	if err != nil {
@@ -201,7 +203,7 @@ func (c *Client) do(method, key string, body []byte, contentType string) error {
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("S3 %s %s 返回 %d", method, key, res.StatusCode)
+		return &safenet.UpstreamStatusError{Service: "S3", StatusCode: res.StatusCode}
 	}
 	return nil
 }

@@ -51,6 +51,9 @@ services:
       GATECHA_PUBLIC_URL: "${GATECHA_PUBLIC_URL:-}"
       GATECHA_INTERNAL_URL: "${GATECHA_INTERNAL_URL:-}"
 
+      # ---- 出站内网白名单（可选，逗号分隔 CIDR；如连接 Docker 内网 Mailpit/S3/GateCHA 可填 172.16.0.0/12）----
+      OUTBOUND_ALLOW_CIDRS: "${OUTBOUND_ALLOW_CIDRS:-}"
+
       GOMEMLIMIT: "128MiB"
       GOGC: "60"
     volumes:

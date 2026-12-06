@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"ianua/internal/safenet"
 )
 
 const (
@@ -41,10 +43,7 @@ func New(apiKey, publicURL, internalURL string) *Verifier {
 		APIKey:      strings.TrimSpace(apiKey),
 		PublicURL:   strings.TrimRight(strings.TrimSpace(publicURL), "/"),
 		InternalURL: strings.TrimRight(strings.TrimSpace(internalURL), "/"),
-		HTTPClient: &http.Client{
-			Timeout:       15 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		HTTPClient:  safenet.DefaultPolicy().NewHTTPClient(15 * time.Second),
 	}
 }
 
@@ -102,7 +101,7 @@ func (v *Verifier) TestConnection(ctx context.Context) error {
 		return err
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: 15 * time.Second}
+		hc = safenet.DefaultPolicy().NewHTTPClient(15 * time.Second)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -111,11 +110,12 @@ func (v *Verifier) TestConnection(ctx context.Context) error {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GateCHA 返回状态 %d: %s", resp.StatusCode, truncate(string(b), 120))
+		log.Printf("captcha: GateCHA 连通性检查异常 status=%d body=%s", resp.StatusCode, truncate(string(b), 120))
+		return &safenet.UpstreamStatusError{Service: "GateCHA", StatusCode: resp.StatusCode}
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(b, &payload); err != nil {
-		return fmt.Errorf("GateCHA 响应格式无效: %w", err)
+		return errors.New("GateCHA 响应格式无效")
 	}
 	if _, ok := payload["challenge"]; !ok {
 		return errors.New("GateCHA 响应缺少 challenge 字段")
@@ -145,7 +145,7 @@ func (v *Verifier) Verify(payload string) error {
 	req.Header.Set("Content-Type", "application/json")
 
 	if hc == nil {
-		hc = &http.Client{Timeout: 15 * time.Second}
+		hc = safenet.DefaultPolicy().NewHTTPClient(15 * time.Second)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
