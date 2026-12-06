@@ -2211,20 +2211,24 @@ func TestAPIAuthFlowsEndToEnd(t *testing.T) {
 func TestBrandingThemeImportExportAndStrictCSP(t *testing.T) {
 	h := newWebHarness(t, true)
 
-	// 1. Strict CSP verification on HTML responses (no 'unsafe-inline' in script-src, matches <meta name="csp-nonce">)
+	// 1. Strict CSP verification on HTML responses (nonce-based script-src, no 'unsafe-inline', matches <meta name="csp-nonce">)
 	loginRR := h.do(http.MethodGet, "/login", nil, nil)
 	csp := loginRR.Header().Get("Content-Security-Policy")
-	if !strings.Contains(csp, "script-src 'self'") ||
+	nonceRe := regexp.MustCompile(`<meta name="csp-nonce" content="([^"]+)">`)
+	nm := nonceRe.FindStringSubmatch(loginRR.Body.String())
+	if len(nm) != 2 {
+		t.Fatalf("CSP nonce meta missing: csp=%q body=\n%s", csp, loginRR.Body.String())
+	}
+	if !strings.Contains(csp, "script-src 'nonce-"+nm[1]+"' 'strict-dynamic'") ||
+		strings.Contains(csp, "script-src 'self'") ||
 		strings.Contains(csp, "'unsafe-eval'") ||
 		strings.Contains(strings.Split(csp, "style-src")[0], "'unsafe-inline'") ||
 		!strings.Contains(csp, "connect-src 'self' https://cap.example.com") ||
 		!strings.Contains(csp, "worker-src 'self' blob: data:") {
 		t.Fatalf("unexpected Strict CSP header: %q", csp)
 	}
-	nonceRe := regexp.MustCompile(`<meta name="csp-nonce" content="([^"]+)">`)
-	nm := nonceRe.FindStringSubmatch(loginRR.Body.String())
-	if len(nm) != 2 || !strings.Contains(csp, "'nonce-"+nm[1]+"'") {
-		t.Fatalf("CSP nonce meta missing or mismatched: csp=%q body=\n%s", csp, loginRR.Body.String())
+	if !strings.Contains(loginRR.Body.String(), `nonce="`+nm[1]+`"`) {
+		t.Fatalf("login page scripts missing CSP nonce attribute")
 	}
 
 	// Register bootstrap admin
@@ -2290,7 +2294,7 @@ func TestBrandingThemeImportExportAndStrictCSP(t *testing.T) {
 		t.Fatalf("DELETE branding logo = %d %s", delLogo.Code, delLogo.Body.String())
 	}
 
-	// 3. Theme ZIP export, import, preview render, and delete
+	// 3. Theme ZIP export, gated import (disabled by default, enabled explicitly), preview render, and delete
 	expRR := h.do(http.MethodGet, "/api/v1/admin/themes/default/export", nil, nil)
 	if expRR.Code != http.StatusOK || !strings.Contains(expRR.Header().Get("Content-Type"), "application/zip") || expRR.Body.Len() < 100 {
 		t.Fatalf("export theme = %d ct=%q len=%d", expRR.Code, expRR.Header().Get("Content-Type"), expRR.Body.Len())
@@ -2299,48 +2303,66 @@ func TestBrandingThemeImportExportAndStrictCSP(t *testing.T) {
 	var zbuf bytes.Buffer
 	zw := zip.NewWriter(&zbuf)
 	for k, v := range map[string]string{
-		"theme.json":     `{"api_version":2,"mode":"spa","label":"Custom Portal","entry":"index.html"}`,
-		"index.html":     `<!DOCTYPE html><html><head><title>Portal</title><script type="module" src="./assets/entry.js"></script></head><body><div id="custom-spa"></div></body></html>`,
-		"assets/entry.js": `console.log("custom-portal");`,
+		"theme.json":       `{"api_version":2,"mode":"spa","label":"Custom Portal","entry":"index.html"}`,
+		"index.html":       `<!DOCTYPE html><html><head><title>Portal</title><link rel="stylesheet" href="./assets/portal.css"></head><body><div id="custom-spa"></div></body></html>`,
+		"assets/portal.css": `body { background: #101418; }`,
+		"assets/logo.svg":   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>`,
 	} {
 		w, _ := zw.Create(k)
 		_, _ = w.Write([]byte(v))
 	}
 	_ = zw.Close()
 
-	var ibuf bytes.Buffer
-	iw := multipart.NewWriter(&ibuf)
-	_ = iw.WriteField("csrf", csrf)
-	_ = iw.WriteField("name", "custom-portal")
-	zf, _ := iw.CreateFormFile("file", "custom-portal.zip")
-	_, _ = zf.Write(zbuf.Bytes())
-	_ = iw.Close()
-	impReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/themes/import", &ibuf)
-	impReq.Header.Set("Content-Type", iw.FormDataContentType())
-	impReq.Header.Set("Origin", "https://id.example.com")
-	for _, c := range h.cookies {
-		if c.MaxAge >= 0 {
-			impReq.AddCookie(c)
+	sendImport := func() *httptest.ResponseRecorder {
+		var ibuf bytes.Buffer
+		iw := multipart.NewWriter(&ibuf)
+		_ = iw.WriteField("csrf", csrf)
+		_ = iw.WriteField("name", "custom-portal")
+		zf, _ := iw.CreateFormFile("file", "custom-portal.zip")
+		_, _ = zf.Write(zbuf.Bytes())
+		_ = iw.Close()
+		impReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/themes/import", &ibuf)
+		impReq.Header.Set("Content-Type", iw.FormDataContentType())
+		impReq.Header.Set("Origin", "https://id.example.com")
+		for _, c := range h.cookies {
+			if c.MaxAge >= 0 {
+				impReq.AddCookie(c)
+			}
 		}
+		rr := httptest.NewRecorder()
+		h.handler.ServeHTTP(rr, impReq)
+		return rr
 	}
-	impRR := httptest.NewRecorder()
-	h.handler.ServeHTTP(impRR, impReq)
+
+	// Disabled by default (ALLOW_THEME_UPLOAD=false)
+	disabledRR := sendImport()
+	if disabledRR.Code != http.StatusForbidden || decodeAPIError(t, disabledRR) != "theme_upload_disabled" {
+		t.Fatalf("import theme while disabled = %d %s, want 403 theme_upload_disabled", disabledRR.Code, disabledRR.Body.String())
+	}
+
+	// Enable ALLOW_THEME_UPLOAD for site owner
+	h.cfg.AllowThemeUpload = true
+	impRR := sendImport()
 	if impRR.Code != http.StatusCreated || !strings.Contains(impRR.Body.String(), `"name":"custom-portal"`) {
 		t.Fatalf("import theme = %d %s", impRR.Code, impRR.Body.String())
 	}
 
-	// Render imported Headless v2 SPA theme (must work cleanly even while authenticated or logged out)
+	// Render imported Headless v2 theme (CSS rewritten + SVG sandboxed + ianua-auth.js nonced)
 	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": csrf})
 	customLogin := h.do(http.MethodGet, "/login?theme=custom-portal", nil, nil)
 	if customLogin.Code != http.StatusOK ||
 		!strings.Contains(customLogin.Body.String(), `<div id="custom-spa"></div>`) ||
-		!strings.Contains(customLogin.Body.String(), `/themes-assets/custom-portal/entry.js`) ||
+		!strings.Contains(customLogin.Body.String(), `/themes-assets/custom-portal/portal.css`) ||
 		!strings.Contains(customLogin.Body.String(), `<script id="ianua-context"`) {
 		t.Fatalf("GET /login?theme=custom-portal unexpected:\n%s", customLogin.Body.String())
 	}
-	assetRR := h.do(http.MethodGet, "/themes-assets/custom-portal/entry.js", nil, nil)
-	if assetRR.Code != http.StatusOK || !strings.Contains(assetRR.Body.String(), `custom-portal`) {
-		t.Fatalf("GET /themes-assets/custom-portal/entry.js = %d %s", assetRR.Code, assetRR.Body.String())
+	assetRR := h.do(http.MethodGet, "/themes-assets/custom-portal/portal.css", nil, nil)
+	if assetRR.Code != http.StatusOK || !strings.Contains(assetRR.Body.String(), `#101418`) {
+		t.Fatalf("GET /themes-assets/custom-portal/portal.css = %d %s", assetRR.Code, assetRR.Body.String())
+	}
+	svgRR := h.do(http.MethodGet, "/themes-assets/custom-portal/logo.svg", nil, nil)
+	if svgRR.Code != http.StatusOK || svgRR.Header().Get("Content-Security-Policy") != "sandbox" || !strings.HasPrefix(svgRR.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("GET /themes-assets/custom-portal/logo.svg = %d csp=%q cd=%q", svgRR.Code, svgRR.Header().Get("Content-Security-Policy"), svgRR.Header().Get("Content-Disposition"))
 	}
 
 	// Sign back in as admin and delete custom theme

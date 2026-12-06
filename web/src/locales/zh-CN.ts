@@ -622,6 +622,7 @@ export const zhCN = {
     invalid_theme_name: "主题标识仅支持小写字母、数字、连字符或下划线。",
     invalid_theme_package: "主题压缩包无效，请检查 theme.json / theme.html 格式。",
     theme_not_custom: "仅支持删除外部自定义目录中的主题。",
+    theme_upload_disabled: "Web 端主题导入默认关闭，如需开启请在服务端配置 ALLOW_THEME_UPLOAD=true。",
     group_exists: "该分组名称已存在。",
     group_access_denied: "您当前所属分组无权访问此应用。",
     invalid_session_policy: "会话有效期配置无效：请填写 1–8760 小时，且最大有效期不能小于空闲超时。",

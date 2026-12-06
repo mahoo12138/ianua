@@ -1,9 +1,14 @@
 package web
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -323,5 +328,141 @@ func TestSecurityItem2EmailChangeReauthAndAdminEmailsGuard(t *testing.T) {
 	bossLoaded, _ := h.st.GetUserByID(ctx, bossUser.ID)
 	if !h.srv.Auth.IsAdmin(ctx, bossLoaded) {
 		t.Fatal("verified ADMIN_EMAILS user should be admin")
+	}
+}
+
+func buildZipArchive(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for k, v := range files {
+		w, err := zw.Create(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// TestSecurityItem3ThemeImportOwnerReauthAndXSS verifies audit item #3:
+// - Theme upload is disabled by default (ALLOW_THEME_UPLOAD=false).
+// - When enabled, only the Site Owner with an active privileged window can import/delete themes.
+// - Uploaded ZIP packages cannot contain .js/.mjs, inline/script HTML, or active SVG payloads.
+// - Theme SVGs are served with CSP: sandbox and Content-Disposition: attachment.
+func TestSecurityItem3ThemeImportOwnerReauthAndXSS(t *testing.T) {
+	h := newWebHarness(t, false)
+	ctx := context.Background()
+
+	// Bootstrap owner
+	reg1 := h.do(http.MethodGet, "/registration", nil, nil)
+	_ = h.do(http.MethodPost, "/registration", url.Values{
+		"csrf":     {extractCSRF(t, reg1.Body.String())},
+		"email":    {"owner@example.com"},
+		"name":     {"Owner"},
+		"password": {"OwnerPass123!"},
+	}, nil)
+	owner, _ := h.st.GetUserByEmail(ctx, "owner@example.com")
+	ownerCSRF := h.bootstrapCSRF(t)
+
+	// Create a non-owner admin
+	_ = h.doJSON(http.MethodPost, "/api/v1/admin/users", map[string]any{
+		"email": "admin2@example.com", "name": "Admin2", "password": "Admin2Pass123!",
+	}, map[string]string{"X-CSRF-Token": ownerCSRF})
+	admin2, _ := h.st.GetUserByEmail(ctx, "admin2@example.com")
+	_ = h.doJSON(http.MethodPatch, "/api/v1/admin/users/"+admin2.ID+"/role", map[string]any{"role": "admin"}, map[string]string{"X-CSRF-Token": ownerCSRF})
+
+	postThemeZip := func(csrf, name string, zipData []byte) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		mw := multipart.NewWriter(&body)
+		_ = mw.WriteField("csrf", csrf)
+		_ = mw.WriteField("name", name)
+		fw, _ := mw.CreateFormFile("file", name+".zip")
+		_, _ = fw.Write(zipData)
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/themes/import", &body)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("Origin", "https://id.example.com")
+		for _, c := range h.cookies {
+			if c.MaxAge >= 0 {
+				req.AddCookie(c)
+			}
+		}
+		rr := httptest.NewRecorder()
+		h.handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	safeZip := buildZipArchive(t, map[string]string{
+		"theme.json":      `{"api_version":2,"mode":"spa","label":"Safe","entry":"index.html"}`,
+		"index.html":      `<!DOCTYPE html><html><head><link rel="stylesheet" href="./assets/a.css"></head><body><div>ok</div></body></html>`,
+		"assets/a.css":    `body{color:#000;}`,
+	})
+
+	// 1. Enable theme upload and verify non-owner admin is rejected with 403 owner_required.
+	h.cfg.AllowThemeUpload = true
+	h.cookies = map[string]*http.Cookie{}
+	lp := h.do(http.MethodGet, "/login", nil, nil)
+	_ = h.do(http.MethodPost, "/login", url.Values{
+		"csrf":     {extractCSRF(t, lp.Body.String())},
+		"email":    {"admin2@example.com"},
+		"password": {"Admin2Pass123!"},
+	}, nil)
+	adm2CSRF := h.bootstrapCSRF(t)
+	if rr := postThemeZip(adm2CSRF, "safe-theme", safeZip); rr.Code != http.StatusForbidden || decodeAPIError(t, rr) != "owner_required" {
+		t.Fatalf("non-owner theme import = %d %s, want 403 owner_required", rr.Code, rr.Body.String())
+	}
+
+	// 2. Owner with expired privileged window gets 403 reauth_required.
+	h.cookies = map[string]*http.Cookie{}
+	lp2 := h.do(http.MethodGet, "/login", nil, nil)
+	_ = h.do(http.MethodPost, "/login", url.Values{
+		"csrf":     {extractCSRF(t, lp2.Body.String())},
+		"email":    {"owner@example.com"},
+		"password": {"OwnerPass123!"},
+	}, nil)
+	ownerCSRF2 := h.bootstrapCSRF(t)
+	sessions, _ := h.st.ListActiveSessionsByUser(ctx, owner.ID)
+	staleAt := time.Now().UTC().Add(-(auth.PrivilegedWindow + 5*time.Minute))
+	for _, s := range sessions {
+		_ = h.st.UpdateSessionReauth(ctx, s.ID, staleAt)
+	}
+	if rr := postThemeZip(ownerCSRF2, "safe-theme", safeZip); rr.Code != http.StatusForbidden || decodeAPIError(t, rr) != "reauth_required" {
+		t.Fatalf("stale owner theme import = %d %s, want 403 reauth_required", rr.Code, rr.Body.String())
+	}
+
+	// 3. Reauth owner -> malicious ZIPs (.js, <script>, active .svg) are rejected.
+	_ = h.doJSON(http.MethodPost, "/api/v1/me/reauth", map[string]any{"password": "OwnerPass123!"}, map[string]string{"X-CSRF-Token": ownerCSRF2})
+	malicious := map[string][]byte{
+		"evil-js": buildZipArchive(t, map[string]string{
+			"theme.json":     `{"api_version":2,"mode":"spa","entry":"index.html"}`,
+			"index.html":     `<html><body></body></html>`,
+			"assets/evil.js": `fetch('/api/v1/admin/users')`,
+		}),
+		"evil-html": buildZipArchive(t, map[string]string{
+			"theme.json": `{"api_version":2,"mode":"spa","entry":"index.html"}`,
+			"index.html": `<html><body onload="alert(1)"></body></html>`,
+		}),
+		"evil-svg": buildZipArchive(t, map[string]string{
+			"theme.json":      `{"api_version":2,"mode":"spa","entry":"index.html"}`,
+			"index.html":      `<html><body></body></html>`,
+			"assets/xss.svg":  `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+		}),
+	}
+	for name, z := range malicious {
+		if rr := postThemeZip(ownerCSRF2, name, z); rr.Code != http.StatusBadRequest || decodeAPIError(t, rr) != "invalid_theme_package" {
+			t.Fatalf("malicious zip %s = %d %s, want 400 invalid_theme_package", name, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 4. Built-in theme SVG is served with sandbox CSP and attachment disposition.
+	svgRR := h.do(http.MethodGet, "/themes-assets/mc/oak-left.svg", nil, nil)
+	if svgRR.Code != http.StatusOK || svgRR.Header().Get("Content-Security-Policy") != "sandbox" || !strings.HasPrefix(svgRR.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("built-in svg headers = %d csp=%q cd=%q", svgRR.Code, svgRR.Header().Get("Content-Security-Policy"), svgRR.Header().Get("Content-Disposition"))
 	}
 }

@@ -646,6 +646,7 @@ export const enUS = {
     invalid_theme_name: "Theme ID must contain only lowercase letters, numbers, hyphens, or underscores.",
     invalid_theme_package: "Invalid theme package. Check theme.json or theme.html format.",
     theme_not_custom: "Only external custom themes can be deleted.",
+    theme_upload_disabled: "Web theme upload is disabled by default. Set ALLOW_THEME_UPLOAD=true on the server to enable.",
     group_exists: "A group with this name already exists.",
     group_access_denied: "Your group membership does not allow access to this application.",
     invalid_session_policy:

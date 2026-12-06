@@ -304,6 +304,7 @@ export interface AdminAppearanceResponse {
   branding: BrandingDTO;
   themes: ThemeInfoDTO[];
   clients: AdminClientDTO[];
+  theme_upload_enabled?: boolean;
 }
 
 export interface AdminSettingsResponse {

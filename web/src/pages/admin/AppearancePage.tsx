@@ -69,7 +69,7 @@ import { serverUrl } from "@/lib/base";
 import { useI18n } from "@/lib/i18n";
 
 export function AppearancePage() {
-  const { refresh, requireReauth } = useAuth();
+  const { bootstrap, refresh, requireReauth } = useAuth();
   const { t, translateError } = useI18n();
   const [data, setData] = useState<AdminAppearanceResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -308,6 +308,8 @@ export function AppearancePage() {
       ? t("admin.fieldThemeDefault")
       : data.themes.find((th) => th.name === themeName)?.label ?? themeName;
 
+  const canManageCustomThemes = Boolean(bootstrap?.user?.is_owner && data.theme_upload_enabled);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -319,6 +321,7 @@ export function AppearancePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {canManageCustomThemes && (
           <Dialog onOpenChange={setImportOpen} open={importOpen}>
             <DialogTrigger
               render={
@@ -370,6 +373,7 @@ export function AppearancePage() {
               </form>
             </DialogPopup>
           </Dialog>
+          )}
 
           <Button loading={reloading} onClick={handleReloadTemplates} variant="outline">
             <RefreshCwIcon />
@@ -456,7 +460,7 @@ export function AppearancePage() {
                           {t("admin.themeModeV2", { mode: th.mode ?? "template" })}
                         </Badge>
                       )}
-                      {th.custom && (
+                      {th.custom && canManageCustomThemes && (
                         <Badge variant="outline">{t("admin.appearanceCustomBadge")}</Badge>
                       )}
                       {isDefault && <Badge>{t("admin.appearanceDefaultBadge")}</Badge>}
@@ -508,7 +512,7 @@ export function AppearancePage() {
                     >
                       <DownloadIcon />
                     </Button>
-                    {th.custom && (
+                    {th.custom && canManageCustomThemes && (
                       <AlertDialog>
                         <AlertDialogTrigger
                           render={

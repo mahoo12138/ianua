@@ -176,6 +176,13 @@ func (s *Server) handleAPIAdminThemeImport(w http.ResponseWriter, r *http.Reques
 		s.writeAPIError(w, http.StatusForbidden, "csrf_invalid", "安全校验失败，请刷新页面后重试。")
 		return
 	}
+	if !s.Cfg.AllowThemeUpload {
+		s.writeAPIError(w, http.StatusForbidden, "theme_upload_disabled", "Web 端主题导入默认关闭，如需开启请在服务端配置 ALLOW_THEME_UPLOAD=true。")
+		return
+	}
+	if !s.requireOwner(w, r, actor) {
+		return
+	}
 	if !s.requirePrivileged(w, sess) {
 		return
 	}
@@ -223,6 +230,13 @@ func (s *Server) handleAPIAdminThemeImport(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleAPIAdminThemeDelete(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.Cfg.AllowThemeUpload {
+		s.writeAPIError(w, http.StatusForbidden, "theme_upload_disabled", "Web 端主题管理默认关闭，如需开启请在服务端配置 ALLOW_THEME_UPLOAD=true。")
+		return
+	}
+	if !s.requireOwner(w, r, actor) {
+		return
+	}
 	if !s.requirePrivileged(w, sess) {
 		return
 	}

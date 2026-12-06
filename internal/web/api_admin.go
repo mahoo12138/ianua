@@ -1080,10 +1080,11 @@ func (s *Server) handleAPIAdminAppearance(w http.ResponseWriter, r *http.Request
 		clients = append(clients, toAPIAdminClient(c))
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"default_theme": s.defaultTheme(ctx),
-		"branding":      s.branding(ctx),
-		"themes":        s.UI.ThemeList(),
-		"clients":       clients,
+		"default_theme":        s.defaultTheme(ctx),
+		"branding":             s.branding(ctx),
+		"themes":               s.UI.ThemeList(),
+		"clients":              clients,
+		"theme_upload_enabled": s.Cfg.AllowThemeUpload,
 	})
 }
 

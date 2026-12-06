@@ -70,7 +70,9 @@ func (s *Server) serveSPAIndex(w http.ResponseWriter, r *http.Request) {
 
 	var headTags []string
 	if nonce := s.cspNonce(r); nonce != "" {
-		headTags = append(headTags, `<meta name="csp-nonce" content="`+html.EscapeString(nonce)+`">`)
+		escapedNonce := html.EscapeString(nonce)
+		headTags = append(headTags, `<meta name="csp-nonce" content="`+escapedNonce+`">`)
+		page = strings.ReplaceAll(page, `<script type="module"`, `<script nonce="`+escapedNonce+`" type="module"`)
 	}
 	headTags = append(headTags, `<meta name="ianua-base" content="`+html.EscapeString(s.Cfg.BasePath)+`">`)
 	if !strings.Contains(strings.ToLower(page), `rel="icon"`) && !strings.Contains(strings.ToLower(page), `rel='icon'`) {

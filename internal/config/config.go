@@ -28,6 +28,7 @@ type Config struct {
 	// Policy defaults (used when site_settings does not yet contain the key).
 	RegistrationEnabled      bool
 	EmailVerificationEnabled bool
+	AllowThemeUpload         bool
 
 	// Admin whitelist (emergency / multi-admin fallback alongside site owner).
 	AdminEmails map[string]bool
@@ -93,6 +94,7 @@ func Load() (*Config, error) {
 		TrustProxy:               parseBool(os.Getenv("TRUST_PROXY"), false),
 		RegistrationEnabled:      parseBool(os.Getenv("REGISTRATION_ENABLED"), true),
 		EmailVerificationEnabled: parseBool(os.Getenv("EMAIL_VERIFICATION_ENABLED"), false),
+		AllowThemeUpload:         parseBool(os.Getenv("ALLOW_THEME_UPLOAD"), false),
 		AdminEmails:              SplitEmailSet(os.Getenv("ADMIN_EMAILS")),
 		SMTPURI:                  smtpURI,
 		SMTPFrom:                 smtpFrom,

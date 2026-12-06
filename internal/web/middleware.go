@@ -62,8 +62,10 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 }
 
 func (s *Server) buildCSPHeader(nonce string) string {
+	scriptDirective := "'self'"
 	styleDirective := "'self'"
 	if nonce != "" {
+		scriptDirective = "'nonce-" + nonce + "' 'strict-dynamic'"
 		styleDirective = "'self' 'nonce-" + nonce + "'"
 	}
 	imgSrc := "img-src 'self' data: blob: https:"
@@ -80,7 +82,7 @@ func (s *Server) buildCSPHeader(nonce string) string {
 	}
 	return strings.Join([]string{
 		"default-src 'self'",
-		"script-src 'self'",
+		"script-src " + scriptDirective,
 		"style-src " + styleDirective,
 		"style-src-elem " + styleDirective,
 		"style-src-attr 'unsafe-inline'",

@@ -163,7 +163,7 @@ func TestCustomTemplatesOverlayAndAtomicReload(t *testing.T) {
 		t.Fatalf("unexpected custom login render: %s", body)
 	}
 
-	// Verify custom theme asset served
+	// Verify custom theme SVG asset is served sandboxed with attachment disposition
 	req := httptest.NewRequest(http.MethodGet, "/themes-assets/corporate/logo.svg", nil)
 	req.SetPathValue("theme", "corporate")
 	req.SetPathValue("file", "logo.svg")
@@ -171,6 +171,10 @@ func TestCustomTemplatesOverlayAndAtomicReload(t *testing.T) {
 	r.ServeThemeAsset(ar, req)
 	if ar.Code != 200 || ar.Body.String() != "<svg></svg>" {
 		t.Fatalf("ServeThemeAsset = %d %q", ar.Code, ar.Body.String())
+	}
+	if ar.Header().Get("Content-Security-Policy") != "sandbox" || !strings.HasPrefix(ar.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("SVG must carry sandbox CSP and attachment disposition: csp=%q cd=%q",
+			ar.Header().Get("Content-Security-Policy"), ar.Header().Get("Content-Disposition"))
 	}
 
 	// Verify custom email template
@@ -290,14 +294,24 @@ func TestHeadlessV2SPAAndMultipageFallback(t *testing.T) {
 		t.Fatalf("expected multipage unsupported flow to fall back to default")
 	}
 
-	// Nested SPA asset serving
+	// Custom theme JS is blocked by default when AllowCustomThemeScripts=false
 	req := httptest.NewRequest(http.MethodGet, "/ui/themes-assets/spa-login/app.js", nil)
 	req.SetPathValue("theme", "spa-login")
 	req.SetPathValue("file", "app.js")
 	ar := httptest.NewRecorder()
 	r.ServeThemeAsset(ar, req)
-	if ar.Code != http.StatusOK || ar.Body.String() != `console.log("spa");` {
-		t.Fatalf("ServeThemeAsset = %d %q", ar.Code, ar.Body.String())
+	if ar.Code != http.StatusNotFound {
+		t.Fatalf("custom theme JS must be blocked by default, got %d", ar.Code)
+	}
+
+	// Built-in theme JS remains served normally
+	builtinReq := httptest.NewRequest(http.MethodGet, "/ui/themes-assets/default/theme.js", nil)
+	builtinReq.SetPathValue("theme", "default")
+	builtinReq.SetPathValue("file", "theme.js")
+	builtinAR := httptest.NewRecorder()
+	r.ServeThemeAsset(builtinAR, builtinReq)
+	if builtinAR.Code != http.StatusOK {
+		t.Fatalf("builtin default/theme.js = %d, want 200", builtinAR.Code)
 	}
 }
 
@@ -332,11 +346,37 @@ func TestThemeZipExportImportDeleteAndRollback(t *testing.T) {
 		t.Fatal("expected zip-slip error")
 	}
 
-	// Valid packaged theme wrapped in single folder (e.g. Finder compress)
+	// Reject JS/MJS, inline script HTML, and script-bearing SVG in ZIP imports
+	jsZip := makeZipBytes(t, map[string]string{
+		"theme.json":     `{"api_version":2,"mode":"spa","entry":"index.html"}`,
+		"index.html":     `<html><body></body></html>`,
+		"assets/main.js": `alert(1);`,
+	})
+	if _, err := r.ImportThemeZip("js-zip", bytes.NewReader(jsZip), int64(len(jsZip))); err == nil {
+		t.Fatal("expected .js file in theme zip to be rejected")
+	}
+	xssHTMLZip := makeZipBytes(t, map[string]string{
+		"theme.json": `{"api_version":2,"mode":"spa","entry":"index.html"}`,
+		"index.html": `<html><body><script>alert(1)</script></body></html>`,
+	})
+	if _, err := r.ImportThemeZip("xss-html", bytes.NewReader(xssHTMLZip), int64(len(xssHTMLZip))); err == nil {
+		t.Fatal("expected <script> in theme html to be rejected")
+	}
+	xssSVGZip := makeZipBytes(t, map[string]string{
+		"theme.json":      `{"api_version":2,"mode":"spa","entry":"index.html"}`,
+		"index.html":      `<html><body></body></html>`,
+		"assets/evil.svg": `<svg onload="alert(1)"><script>alert(1)</script></svg>`,
+	})
+	if _, err := r.ImportThemeZip("xss-svg", bytes.NewReader(xssSVGZip), int64(len(xssSVGZip))); err == nil {
+		t.Fatal("expected script-bearing SVG in theme zip to be rejected")
+	}
+
+	// Valid declarative theme wrapped in single folder (CSS + static HTML + clean SVG, no JS)
 	goodZip := makeZipBytes(t, map[string]string{
-		"mytheme/theme.json":     `{"api_version":2,"mode":"spa","label":"Zip SPA","entry":"index.html"}`,
-		"mytheme/index.html":     `<!DOCTYPE html><html><head></head><body><div id="zip-spa"></div></body></html>`,
-		"mytheme/assets/main.js": `console.log(1);`,
+		"mytheme/theme.json":       `{"api_version":2,"mode":"spa","label":"Zip SPA","entry":"index.html"}`,
+		"mytheme/index.html":       `<!DOCTYPE html><html><head><link rel="stylesheet" href="./assets/main.css"></head><body><div id="zip-spa"></div></body></html>`,
+		"mytheme/assets/main.css":  `body { color: #111; }`,
+		"mytheme/assets/mark.svg":  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>`,
 	})
 	info, err := r.ImportThemeZip("zip-spa", bytes.NewReader(goodZip), int64(len(goodZip)))
 	if err != nil {

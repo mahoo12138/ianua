@@ -30,8 +30,8 @@
   </div>
 </main>
 <script id="ianua-context" type="application/json">{{.ContextJSON}}</script>
-<script src="{{portalAssetURL .Prefix "ianua-auth.js"}}" defer></script>
-{{if and .CaptchaEnabled (or (eq .Kind "login") (eq .Kind "registration") (and (eq .Kind "recovery") (ne .RecoveryStep "confirm")))}}<script src="{{portalAssetURL .Prefix "altcha.min.js"}}" defer></script>{{end}}
+<script src="{{portalAssetURL .Prefix "ianua-auth.js"}}" nonce="{{.CSPNonce}}" defer></script>
+{{if and .CaptchaEnabled (or (eq .Kind "login") (eq .Kind "registration") (and (eq .Kind "recovery") (ne .RecoveryStep "confirm")))}}<script src="{{portalAssetURL .Prefix "altcha.min.js"}}" nonce="{{.CSPNonce}}" defer></script>{{end}}
 </body>
 </html>
 {{end}}

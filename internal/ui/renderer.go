@@ -69,12 +69,13 @@ var sharedPageFiles = []string{
 }
 
 type Options struct {
-	EmbedTemplates fs.FS
-	EmbedStatic    fs.FS
-	CustomDir      string
-	DevMode        bool
-	BasePath       string
-	SiteName       string
+	EmbedTemplates          fs.FS
+	EmbedStatic             fs.FS
+	CustomDir               string
+	DevMode                 bool
+	BasePath                string
+	SiteName                string
+	AllowCustomThemeScripts bool
 }
 
 type themeBundle struct {
@@ -646,14 +647,18 @@ func renderHeadlessHTML(raw []byte, themeName string, d *PageData, s *snapshot) 
 	if d.Branding.Version != "" {
 		brandingHref += "?v=" + d.Branding.Version
 	}
+	nonceAttr := ""
+	if d.CSPNonce != "" {
+		nonceAttr = ` nonce="` + html.EscapeString(d.CSPNonce) + `"`
+	}
 	tags = append(tags,
 		`<link rel="stylesheet" href="`+html.EscapeString(brandingHref)+`">`,
 		`<link rel="stylesheet" href="`+html.EscapeString(portalURLWithVersion(s, d.Prefix, "auth-base.css"))+`">`,
 		`<script id="ianua-context" type="application/json">`+string(d.ContextJSON)+`</script>`,
-		`<script src="`+html.EscapeString(portalURLWithVersion(s, d.Prefix, "ianua-auth.js"))+`" defer></script>`,
+		`<script src="`+html.EscapeString(portalURLWithVersion(s, d.Prefix, "ianua-auth.js"))+`"`+nonceAttr+` defer></script>`,
 	)
 	if d.CaptchaEnabled {
-		tags = append(tags, `<script src="`+html.EscapeString(portalURLWithVersion(s, d.Prefix, "altcha.min.js"))+`" defer></script>`)
+		tags = append(tags, `<script src="`+html.EscapeString(portalURLWithVersion(s, d.Prefix, "altcha.min.js"))+`"`+nonceAttr+` defer></script>`)
 	}
 	block := "\n  " + strings.Join(tags, "\n  ") + "\n"
 
@@ -746,12 +751,12 @@ var assetContentTypes = map[string]string{
 	".txt":   "text/plain; charset=utf-8",
 }
 
+// allowedThemePackageExts strictly excludes executable JavaScript (.js/.mjs)
+// to prevent uploaded custom themes from executing arbitrary same-origin scripts.
 var allowedThemePackageExts = map[string]bool{
 	".html":  true,
 	".json":  true,
 	".css":   true,
-	".js":    true,
-	".mjs":   true,
 	".svg":   true,
 	".png":   true,
 	".jpg":   true,
@@ -760,6 +765,28 @@ var allowedThemePackageExts = map[string]bool{
 	".woff":  true,
 	".woff2": true,
 	".txt":   true,
+}
+
+var (
+	unsafeHTMLTagRe    = regexp.MustCompile(`(?is)<\s*(script|iframe|object|embed|applet|base)\b`)
+	unsafeEventAttrRe  = regexp.MustCompile(`(?i)[\s/]+on[a-z]{2,32}\s*=`)
+	unsafeURISchemeRe  = regexp.MustCompile(`(?i)\b(?:javascript|vbscript)\s*:|data\s*:\s*text/html`)
+	unsafeMetaRefresh  = regexp.MustCompile(`(?is)<\s*meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh`)
+	unsafeSVGTagRe     = regexp.MustCompile(`(?is)<\s*(script|foreignobject|iframe|object|embed)\b|<\?\s*xml-stylesheet|<!\s*entity`)
+)
+
+func validateSafeThemeHTML(rel string, data []byte) error {
+	if unsafeHTMLTagRe.Match(data) || unsafeEventAttrRe.Match(data) || unsafeURISchemeRe.Match(data) || unsafeMetaRefresh.Match(data) {
+		return fmt.Errorf("%w: 文件 %s 包含禁止的脚本、内联事件或危险标签", ErrInvalidThemePackage, rel)
+	}
+	return nil
+}
+
+func validateSafeSVG(rel string, data []byte) error {
+	if unsafeSVGTagRe.Match(data) || unsafeEventAttrRe.Match(data) || unsafeURISchemeRe.Match(data) {
+		return fmt.Errorf("%w: SVG 文件 %s 包含潜在脚本或危险指令", ErrInvalidThemePackage, rel)
+	}
+	return nil
 }
 
 func (r *Renderer) ServeThemeAsset(w http.ResponseWriter, req *http.Request) {
@@ -781,13 +808,23 @@ func (r *Renderer) ServeThemeAsset(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	customFS, _ := r.customFS()
+	var customFS fs.FS
+	if (ext != ".js" && ext != ".mjs") || r.opts.AllowCustomThemeScripts {
+		customFS, _ = r.customFS()
+	}
 	b, ok := readOverlay(customFS, path.Join("themes", theme, "assets", rel), r.baseTemplateFS(), path.Join("templates/themes", theme, "assets", rel))
 	if !ok {
 		http.NotFound(w, req)
 		return
 	}
 	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if ext == ".svg" {
+		// Isolate top-level SVG navigation in an opaque sandboxed origin and force download
+		// while still allowing safe <img> subresource rendering.
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+path.Base(rel)+`"`)
+	}
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	_, _ = w.Write(b)
 }
@@ -973,6 +1010,16 @@ func (r *Renderer) ImportThemeZip(name string, ra io.ReaderAt, size int64) (Them
 		totalBytes += int64(len(data))
 		if totalBytes > maxTotalBytes {
 			return ThemeInfo{}, fmt.Errorf("%w: 解压体积超过 20 MB 限制", ErrInvalidThemePackage)
+		}
+		switch ext {
+		case ".html":
+			if err := validateSafeThemeHTML(cleaned, data); err != nil {
+				return ThemeInfo{}, err
+			}
+		case ".svg":
+			if err := validateSafeSVG(cleaned, data); err != nil {
+				return ThemeInfo{}, err
+			}
 		}
 		extracted[cleaned] = data
 	}

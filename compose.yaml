@@ -32,6 +32,7 @@ services:
       TRUST_PROXY: "${TRUST_PROXY:-true}"
       REGISTRATION_ENABLED: "${REGISTRATION_ENABLED:-true}"
       EMAIL_VERIFICATION_ENABLED: "${EMAIL_VERIFICATION_ENABLED:-false}"
+      ALLOW_THEME_UPLOAD: "${ALLOW_THEME_UPLOAD:-false}"
 
       # ---- 邮件（SMTP / SMTPS，留空仅记录日志不发信）----
       SMTP_URI: "${SMTP_URI:-}"
