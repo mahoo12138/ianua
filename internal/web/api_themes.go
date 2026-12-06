@@ -162,7 +162,7 @@ func (s *Server) handleAPIAdminThemeExport(w http.ResponseWriter, r *http.Reques
 	_, _ = w.Write(buf.Bytes())
 }
 
-func (s *Server) handleAPIAdminThemeImport(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminThemeImport(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
 	if !s.originMatches(r) {
 		s.writeAPIError(w, http.StatusForbidden, "origin_mismatch", "请求来源校验失败。")
 		return
@@ -174,6 +174,9 @@ func (s *Server) handleAPIAdminThemeImport(w http.ResponseWriter, r *http.Reques
 	}
 	if !s.csrfOK(r) {
 		s.writeAPIError(w, http.StatusForbidden, "csrf_invalid", "安全校验失败，请刷新页面后重试。")
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
 		return
 	}
 
@@ -219,7 +222,10 @@ func (s *Server) handleAPIAdminThemeImport(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (s *Server) handleAPIAdminThemeDelete(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminThemeDelete(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	name := strings.TrimSpace(r.PathValue("name"))
 	if err := s.UI.DeleteCustomTheme(name); err != nil {
 		switch {

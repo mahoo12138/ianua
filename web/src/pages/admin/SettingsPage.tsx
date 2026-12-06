@@ -42,10 +42,12 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toastManager } from "@/components/ui/toast";
-import { api, type AdminSettingsResponse, type OIDCKeyDTO } from "@/lib/api";
+import { ApiError, api, type AdminSettingsResponse, type OIDCKeyDTO } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 
 export function SettingsPage() {
+  const { bootstrap, requireReauth } = useAuth();
   const { t, translateError, formatTime } = useI18n();
 
   const [data, setData] = useState<AdminSettingsResponse | null>(null);
@@ -171,6 +173,10 @@ export function SettingsPage() {
         type: "success",
       });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleRotateKey());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setRotatingKey(false);
@@ -184,6 +190,10 @@ export function SettingsPage() {
       setKeys(res.items ?? []);
       toastManager.add({ title: t("admin.keysDeletedMsg"), type: "success" });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleDeleteKey(id));
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setDeletingKeyId("");
@@ -204,6 +214,10 @@ export function SettingsPage() {
       URL.revokeObjectURL(url);
       toastManager.add({ title: t("admin.backupDownloadedMsg"), type: "success" });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleDownloadBackup());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setDownloadingBackup(false);
@@ -442,6 +456,7 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
+      {bootstrap?.user?.is_owner && (
       <Card>
         <CardHeader>
           <CardTitle className="text-base">{t("admin.backupSectionTitle")}</CardTitle>
@@ -459,6 +474,7 @@ export function SettingsPage() {
           </CardAction>
         </CardHeader>
       </Card>
+      )}
 
       {/* Session Lifecycle Modal (numeric inputs) */}
       <Dialog onOpenChange={setSessionModalOpen} open={sessionModalOpen}>

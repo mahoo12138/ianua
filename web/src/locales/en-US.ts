@@ -632,6 +632,7 @@ export const enUS = {
     webauthn_kind_invalid: "Unsupported credential kind.",
     webauthn_cloned: "Security key counter anomaly detected.",
     owner_protected: "Site owner cannot be disabled or deleted. Transfer ownership first.",
+    owner_required: "Only the site owner can perform this action.",
     self_delete_forbidden: "You cannot delete your own active account.",
     invalid_owner: "Target account does not exist.",
     inactive_owner: "Cannot transfer ownership to an inactive account.",

@@ -608,6 +608,7 @@ export const zhCN = {
     webauthn_kind_invalid: "不支持的凭据类型。",
     webauthn_cloned: "检测到安全密钥计数异常，已拒绝操作。",
     owner_protected: "站点所有者账号不可停用或删除，请先转移所有权。",
+    owner_required: "仅站点所有者可执行此操作。",
     self_delete_forbidden: "无法删除当前登录的账号。",
     invalid_owner: "目标账号不存在。",
     inactive_owner: "该账号已停用，无法设为站点所有者。",

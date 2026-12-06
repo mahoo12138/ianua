@@ -63,6 +63,7 @@ var (
 	ErrInvalidSessionPolicy      = errors.New("会话有效期配置无效：空闲超时与最大有效期需在 1–8760 小时之间，且最大有效期不能小于空闲超时。")
 	ErrInvalidRole               = errors.New("角色值仅支持 user 或 admin。")
 	ErrOwnerProtected            = errors.New("站点所有者不可取消管理员权限。")
+	ErrOwnerRequired             = errors.New("仅站点所有者可执行此操作。")
 	ErrEmailUnchanged            = errors.New("新邮箱与当前邮箱相同。")
 	ErrEmailChangeVerifyRequired = errors.New("当前站点已开启邮箱验证，请先验证新邮箱后再更换。")
 	ErrInvitationInvalid         = errors.New("邀请链接无效、已过期或已达使用次数上限。")
@@ -191,7 +192,10 @@ func (s *Service) AdminSetUserRole(ctx context.Context, targetUserID, role strin
 	return s.Store.UpdateUserRole(ctx, targetUserID, role)
 }
 
-func (s *Service) TransferOwner(ctx context.Context, targetUserID string) error {
+func (s *Service) TransferOwner(ctx context.Context, actor *store.User, targetUserID string) error {
+	if !s.IsOwner(ctx, actor) {
+		return ErrOwnerRequired
+	}
 	u, err := s.Store.GetUserByID(ctx, targetUserID)
 	if err != nil {
 		return ErrInvalidOwner

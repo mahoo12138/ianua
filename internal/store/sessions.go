@@ -86,6 +86,11 @@ func (s *Store) GetSessionByTokenHash(ctx context.Context, tokenHash string) (*S
 		`SELECT `+sessionSelectCols+` FROM sessions WHERE token_hash = ?`, tokenHash))
 }
 
+func (s *Store) GetSessionByID(ctx context.Context, id string) (*Session, error) {
+	return scanSession(s.db.QueryRowContext(ctx,
+		`SELECT `+sessionSelectCols+` FROM sessions WHERE id = ?`, id))
+}
+
 func (s *Store) ListActiveSessionsByUser(ctx context.Context, userID string) ([]*Session, error) {
 	now := formatTime(time.Now())
 	rows, err := s.db.QueryContext(ctx,

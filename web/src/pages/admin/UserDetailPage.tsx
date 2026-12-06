@@ -46,14 +46,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toastManager } from "@/components/ui/toast";
-import { api, type AdminUserDetailResponse } from "@/lib/api";
+import { ApiError, api, type AdminUserDetailResponse } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 
 export function UserDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const { bootstrap, refresh } = useAuth();
+  const { bootstrap, refresh, requireReauth } = useAuth();
   const { t, translateError, formatTime } = useI18n();
 
   const [detail, setDetail] = useState<AdminUserDetailResponse | null>(null);
@@ -99,8 +99,7 @@ export function UserDetailPage() {
     void loadDetail();
   }, [loadDetail]);
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitProfile = async () => {
     setSavingProfile(true);
     try {
       await api.adminUpdateUser(id, { email: editEmail, name: editName });
@@ -108,10 +107,19 @@ export function UserDetailPage() {
       toastManager.add({ title: t("settings.profileUpdated"), type: "success" });
       await loadDetail();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void submitProfile());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setSavingProfile(false);
     }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitProfile();
   };
 
   const handleAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -143,8 +151,7 @@ export function UserDetailPage() {
     }
   };
 
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitResetPassword = async () => {
     setSavingPw(true);
     try {
       await api.adminResetUserPassword(id, newPassword);
@@ -153,10 +160,19 @@ export function UserDetailPage() {
       toastManager.add({ title: t("admin.userResetPasswordMsg"), type: "success" });
       await loadDetail();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void submitResetPassword());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setSavingPw(false);
     }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitResetPassword();
   };
 
   const handleResetMFA = async () => {
@@ -165,6 +181,10 @@ export function UserDetailPage() {
       toastManager.add({ title: t("admin.userResetMfaMsg"), type: "success" });
       await loadDetail();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleResetMFA());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     }
   };
@@ -195,6 +215,10 @@ export function UserDetailPage() {
       toastManager.add({ title: t("admin.credDeletedAdminMsg"), type: "success" });
       await loadDetail();
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleDeleteWebAuthn(credID));
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     }
   };
@@ -209,6 +233,10 @@ export function UserDetailPage() {
       });
       await Promise.all([loadDetail(), refresh()]);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleTransferOwner());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     }
   };
@@ -219,6 +247,10 @@ export function UserDetailPage() {
       toastManager.add({ title: t("admin.userDeletedMsg"), type: "success" });
       navigate("/admin/identities");
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleDeleteUser());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     }
   };
@@ -230,6 +262,10 @@ export function UserDetailPage() {
       toastManager.add({ title: t("admin.userRoleSavedMsg"), type: "success" });
       await Promise.all([loadDetail(), refresh()]);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleRoleChange(role));
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setSavingRole(false);
@@ -276,6 +312,8 @@ export function UserDetailPage() {
 
   const u = detail.user;
   const isSelf = bootstrap?.user?.id === u.id;
+  const actorIsOwner = Boolean(bootstrap?.user?.is_owner);
+  const canManageTarget = actorIsOwner || (!u.is_owner && (isSelf || !u.is_admin));
 
   return (
     <div className="space-y-6">
@@ -296,7 +334,7 @@ export function UserDetailPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <Dialog onOpenChange={setEditOpen} open={editOpen}>
-            <DialogTrigger render={<Button variant="outline" />}>
+            <DialogTrigger render={<Button disabled={!canManageTarget} variant="outline" />}>
               {t("admin.userEditProfile")}
             </DialogTrigger>
             <DialogPopup>
@@ -340,7 +378,7 @@ export function UserDetailPage() {
           </Dialog>
 
           {u.state === "active"
-            ? !u.is_owner && (
+            ? !u.is_owner && canManageTarget && (
                 <AlertDialog>
                   <AlertDialogTrigger render={<Button variant="outline" />}>
                     {t("admin.userDisable")}
@@ -368,7 +406,7 @@ export function UserDetailPage() {
                   </AlertDialogPopup>
                 </AlertDialog>
               )
-            : (
+            : canManageTarget && (
                 <Button onClick={() => handleToggleState("active")}>
                   {t("admin.userEnable")}
                 </Button>
@@ -424,7 +462,7 @@ export function UserDetailPage() {
           <CardHeader>
             <CardTitle className="text-base">{t("admin.userAccountSection")}</CardTitle>
             <CardAction className="flex items-center gap-1">
-              {detail.has_mfa && (
+              {canManageTarget && detail.has_mfa && (
                 <AlertDialog>
                   <AlertDialogTrigger render={<Button size="sm" variant="ghost" />}>
                     {t("admin.userResetMfa")}
@@ -448,6 +486,7 @@ export function UserDetailPage() {
                 </AlertDialog>
               )}
 
+              {canManageTarget && (
               <Dialog onOpenChange={setPwOpen} open={pwOpen}>
                 <DialogTrigger render={<Button size="sm" variant="ghost" />}>
                   {t("admin.userResetPassword")}
@@ -486,6 +525,7 @@ export function UserDetailPage() {
                   </form>
                 </DialogPopup>
               </Dialog>
+              )}
             </CardAction>
           </CardHeader>
           <CardContent>
@@ -537,7 +577,7 @@ export function UserDetailPage() {
               )}
             </div>
             <Select
-              disabled={u.is_owner || isSelf || savingRole}
+              disabled={!actorIsOwner || u.is_owner || isSelf || savingRole}
               onValueChange={(v) => {
                 if (v === "user" || v === "admin") {
                   void handleRoleChange(v);
@@ -570,7 +610,7 @@ export function UserDetailPage() {
                     >
                       <Checkbox
                         checked={checked}
-                        disabled={savingGroups}
+                        disabled={savingGroups || !canManageTarget}
                         onCheckedChange={(v) => void handleToggleGroup(g.id, Boolean(v))}
                       />
                       <span>{g.name}</span>
@@ -742,6 +782,7 @@ export function UserDetailPage() {
                 <p className="text-sm text-muted-foreground">
                   {t("admin.ownerCurrentLabel", { email: detail.owner.email })}
                 </p>
+                {actorIsOwner && (
                 <AlertDialog>
                   <AlertDialogTrigger render={<Button variant="outline" />}>
                     {t("admin.ownerTransferBtn")}
@@ -763,12 +804,13 @@ export function UserDetailPage() {
                     </AlertDialogFooter>
                   </AlertDialogPopup>
                 </AlertDialog>
+                )}
               </>
             )}
           </CardContent>
         </Card>
 
-        {!u.is_owner && !isSelf && (
+        {!u.is_owner && !isSelf && canManageTarget && (
           <Card>
             <CardHeader>
               <CardTitle className="text-base">{t("admin.userDeleteSection")}</CardTitle>

@@ -50,10 +50,12 @@ import {
 } from "@/components/ui/table";
 import { toastManager } from "@/components/ui/toast";
 import {
+  ApiError,
   api,
   type AdminClientDetailResponse,
   type AdminClientDTO,
 } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 import {
   ClientFormFields,
@@ -84,6 +86,7 @@ export function ClientDetailPage() {
   const { id = "" } = useParams<{ id: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const { requireReauth } = useAuth();
   const { t, translateError, formatTime } = useI18n();
 
   const initialSecret =
@@ -216,6 +219,10 @@ export function ClientDetailPage() {
       setData((prev) => (prev ? { ...prev, client: res.client } : prev));
       toastManager.add({ title: t("admin.clientSecretResetMsg"), type: "success" });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleResetSecret());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setResetting(false);

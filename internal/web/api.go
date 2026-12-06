@@ -105,6 +105,8 @@ func mapDomainError(err error) (status int, code, msg string) {
 		return http.StatusBadRequest, "invalid_role", err.Error()
 	case errors.Is(err, auth.ErrOwnerProtected):
 		return http.StatusBadRequest, "owner_protected", err.Error()
+	case errors.Is(err, auth.ErrOwnerRequired):
+		return http.StatusForbidden, "owner_required", err.Error()
 	case errors.Is(err, auth.ErrEmailUnchanged):
 		return http.StatusBadRequest, "email_unchanged", err.Error()
 	case errors.Is(err, auth.ErrEmailChangeVerifyRequired):
@@ -186,6 +188,46 @@ func (s *Server) apiAdminMutation(h func(http.ResponseWriter, *http.Request, *st
 		}
 		h(w, r, sess, user)
 	})
+}
+
+func (s *Server) requirePrivileged(w http.ResponseWriter, sess *store.Session) bool {
+	if !s.Auth.IsPrivileged(sess) {
+		s.writeDomainError(w, auth.ErrPrivilegedRequired)
+		return false
+	}
+	return true
+}
+
+func (s *Server) requireOwner(w http.ResponseWriter, r *http.Request, actor *store.User) bool {
+	if !s.Auth.IsOwner(r.Context(), actor) {
+		s.writeDomainError(w, auth.ErrOwnerRequired)
+		return false
+	}
+	return true
+}
+
+// requireManageableTargetUser enforces role hierarchy on user-targeted admin mutations:
+// - The site owner can manage all users.
+// - Non-owner admins cannot modify the site owner or any other admin account.
+func (s *Server) requireManageableTargetUser(w http.ResponseWriter, r *http.Request, actor *store.User, targetID string) (*store.User, bool) {
+	ctx := r.Context()
+	target, err := s.Store.GetUserByID(ctx, targetID)
+	if err != nil {
+		s.writeDomainError(w, err)
+		return nil, false
+	}
+	if s.Auth.IsOwner(ctx, actor) {
+		return target, true
+	}
+	if s.Auth.IsOwner(ctx, target) {
+		s.writeAPIError(w, http.StatusForbidden, "owner_required", "仅站点所有者可操作站点所有者账号。")
+		return nil, false
+	}
+	if target.ID != actor.ID && s.Auth.IsAdmin(ctx, target) {
+		s.writeAPIError(w, http.StatusForbidden, "owner_required", "仅站点所有者可操作其他管理员账号。")
+		return nil, false
+	}
+	return target, true
 }
 
 func (s *Server) decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {

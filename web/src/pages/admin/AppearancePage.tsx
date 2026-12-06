@@ -63,13 +63,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toastManager } from "@/components/ui/toast";
-import { api, type AdminAppearanceResponse } from "@/lib/api";
+import { ApiError, api, type AdminAppearanceResponse } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { serverUrl } from "@/lib/base";
 import { useI18n } from "@/lib/i18n";
 
 export function AppearancePage() {
-  const { refresh } = useAuth();
+  const { refresh, requireReauth } = useAuth();
   const { t, translateError } = useI18n();
   const [data, setData] = useState<AdminAppearanceResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -184,8 +184,7 @@ export function AppearancePage() {
     }
   };
 
-  const handleImportTheme = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitImportTheme = async () => {
     if (!importFile) return;
     setImporting(true);
     try {
@@ -196,10 +195,19 @@ export function AppearancePage() {
       setImportFile(null);
       toastManager.add({ title: t("admin.themeImportedMsg"), type: "success" });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void submitImportTheme());
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setImporting(false);
     }
+  };
+
+  const handleImportTheme = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitImportTheme();
   };
 
   const handleDeleteTheme = async (name: string) => {
@@ -211,6 +219,10 @@ export function AppearancePage() {
       );
       toastManager.add({ title: t("admin.themeDeletedMsg"), type: "success" });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleDeleteTheme(name));
+        return;
+      }
       toastManager.add({ title: translateError(err), type: "error" });
     } finally {
       setDeletingTheme(null);

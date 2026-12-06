@@ -498,7 +498,10 @@ func (s *Server) handleAPIAdminOpsKeysList(w http.ResponseWriter, r *http.Reques
 	s.writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (s *Server) handleAPIAdminOpsKeysRotate(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminOpsKeysRotate(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	ctx := r.Context()
 	newKey, err := iooidc.GenerateSigningKey(s.Cfg)
 	if err != nil {
@@ -517,7 +520,10 @@ func (s *Server) handleAPIAdminOpsKeysRotate(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-func (s *Server) handleAPIAdminOpsKeysDelete(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminOpsKeysDelete(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	id := r.PathValue("id")
 	ctx := r.Context()
 	if err := s.Store.DeleteVerifyOnlyOIDCKey(ctx, id); err != nil {
@@ -529,7 +535,13 @@ func (s *Server) handleAPIAdminOpsKeysDelete(w http.ResponseWriter, r *http.Requ
 	s.writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-func (s *Server) handleAPIAdminOpsBackup(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminOpsBackup(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.requireOwner(w, r, actor) {
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	tmpDir, err := os.MkdirTemp("", "ianua-backup-*")
 	if err != nil {
 		s.writeDomainError(w, err)

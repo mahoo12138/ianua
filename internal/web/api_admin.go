@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"ianua/internal/auth"
 	icrypto "ianua/internal/crypto"
 	is3 "ianua/internal/s3"
 	"ianua/internal/store"
@@ -312,7 +313,13 @@ func (s *Server) handleAPIAdminUserDetail(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func (s *Server) handleAPIAdminUserRole(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminUserRole(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.requireOwner(w, r, actor) {
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	ctx := r.Context()
 	id := r.PathValue("id")
 	var body struct {
@@ -345,8 +352,7 @@ func (s *Server) handleAPIAdminUserRole(w http.ResponseWriter, r *http.Request, 
 func (s *Server) handleAPIAdminUserGroupsSet(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
 	ctx := r.Context()
 	id := r.PathValue("id")
-	if _, err := s.Store.GetUserByID(ctx, id); err != nil {
-		s.writeDomainError(w, err)
+	if _, ok := s.requireManageableTargetUser(w, r, actor, id); !ok {
 		return
 	}
 	var body struct {
@@ -372,12 +378,11 @@ func (s *Server) handleAPIAdminUserGroupsSet(w http.ResponseWriter, r *http.Requ
 	s.writeJSON(w, http.StatusOK, map[string]any{"groups": out})
 }
 
-func (s *Server) handleAPIAdminUserPatch(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminUserPatch(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
 	ctx := r.Context()
 	id := r.PathValue("id")
-	target, err := s.Store.GetUserByID(ctx, id)
-	if err != nil {
-		s.writeDomainError(w, err)
+	target, ok := s.requireManageableTargetUser(w, r, actor, id)
+	if !ok {
 		return
 	}
 	var body struct {
@@ -386,6 +391,11 @@ func (s *Server) handleAPIAdminUserPatch(w http.ResponseWriter, r *http.Request,
 	}
 	if !s.decodeJSONBody(w, r, 16<<10, &body) {
 		return
+	}
+	if normEmail, err := auth.ValidateEmail(body.Email); err == nil && !strings.EqualFold(strings.TrimSpace(target.Email), normEmail) {
+		if !s.requirePrivileged(w, sess) {
+			return
+		}
 	}
 	if err := s.Auth.UpdateProfile(ctx, target, body.Email, body.Name, target.Picture, true); err != nil {
 		s.writeDomainError(w, err)
@@ -398,7 +408,7 @@ func (s *Server) handleAPIAdminUserPatch(w http.ResponseWriter, r *http.Request,
 	})
 }
 
-func (s *Server) handleAPIAdminUserAvatarUpload(w http.ResponseWriter, r *http.Request, _ *store.Session, _ *store.User) {
+func (s *Server) handleAPIAdminUserAvatarUpload(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
 	if !s.originMatches(r) {
 		s.writeAPIError(w, http.StatusForbidden, "origin_mismatch", "请求来源校验失败。")
 		return
@@ -411,9 +421,8 @@ func (s *Server) handleAPIAdminUserAvatarUpload(w http.ResponseWriter, r *http.R
 
 	ctx := r.Context()
 	id := r.PathValue("id")
-	target, err := s.Store.GetUserByID(ctx, id)
-	if err != nil {
-		s.writeDomainError(w, err)
+	target, ok := s.requireManageableTargetUser(w, r, actor, id)
+	if !ok {
 		return
 	}
 	file, _, err := r.FormFile("file")
@@ -443,8 +452,14 @@ func (s *Server) handleAPIAdminUserAvatarUpload(w http.ResponseWriter, r *http.R
 	s.writeJSON(w, http.StatusOK, map[string]any{"picture": newURL})
 }
 
-func (s *Server) handleAPIAdminUserPassword(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminUserPassword(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
 	id := r.PathValue("id")
+	if _, ok := s.requireManageableTargetUser(w, r, actor, id); !ok {
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -459,8 +474,14 @@ func (s *Server) handleAPIAdminUserPassword(w http.ResponseWriter, r *http.Reque
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleAPIAdminUserMFAReset(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminUserMFAReset(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
 	id := r.PathValue("id")
+	if _, ok := s.requireManageableTargetUser(w, r, actor, id); !ok {
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	if err := s.Auth.AdminResetMFA(r.Context(), id); err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -469,8 +490,14 @@ func (s *Server) handleAPIAdminUserMFAReset(w http.ResponseWriter, r *http.Reque
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleAPIAdminUserWebAuthnDelete(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminUserWebAuthnDelete(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
 	id := r.PathValue("id")
+	if _, ok := s.requireManageableTargetUser(w, r, actor, id); !ok {
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	credID := r.PathValue("credID")
 	if err := s.Auth.AdminDeleteWebAuthnCredential(r.Context(), id, credID); err != nil {
 		s.writeDomainError(w, err)
@@ -483,6 +510,9 @@ func (s *Server) handleAPIAdminUserWebAuthnDelete(w http.ResponseWriter, r *http
 func (s *Server) handleAPIAdminUserState(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
 	ctx := r.Context()
 	id := r.PathValue("id")
+	if _, ok := s.requireManageableTargetUser(w, r, actor, id); !ok {
+		return
+	}
 	var body struct {
 		State string `json:"state"`
 	}
@@ -510,9 +540,12 @@ func (s *Server) handleAPIAdminUserState(w http.ResponseWriter, r *http.Request,
 	s.writeJSON(w, http.StatusOK, map[string]any{"state": body.State})
 }
 
-func (s *Server) handleAPIAdminUserDelete(w http.ResponseWriter, r *http.Request, _ *store.Session, user *store.User) {
+func (s *Server) handleAPIAdminUserDelete(w http.ResponseWriter, r *http.Request, sess *store.Session, user *store.User) {
 	ctx := r.Context()
 	id := r.PathValue("id")
+	if _, ok := s.requireManageableTargetUser(w, r, user, id); !ok {
+		return
+	}
 	ownerID, _, _, _ := s.Auth.SiteOwner(ctx)
 	if id == ownerID {
 		s.writeAPIError(w, http.StatusBadRequest, "owner_protected", "该账号为站点所有者，删除后将无人能够登录管理后台。请先转移站点所有权。")
@@ -520,6 +553,9 @@ func (s *Server) handleAPIAdminUserDelete(w http.ResponseWriter, r *http.Request
 	}
 	if user.ID == id {
 		s.writeAPIError(w, http.StatusBadRequest, "self_delete_forbidden", "无法删除当前登录的账号。")
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
 		return
 	}
 	if err := s.Store.DeleteUser(ctx, id); err != nil {
@@ -532,6 +568,9 @@ func (s *Server) handleAPIAdminUserDelete(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleAPIAdminUserSessionsRevokeAll(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
 	id := r.PathValue("id")
+	if _, ok := s.requireManageableTargetUser(w, r, actor, id); !ok {
+		return
+	}
 	if err := s.Store.RevokeAllUserSessions(r.Context(), id); err != nil {
 		s.writeDomainError(w, err)
 		return
@@ -541,8 +580,17 @@ func (s *Server) handleAPIAdminUserSessionsRevokeAll(w http.ResponseWriter, r *h
 }
 
 func (s *Server) handleAPIAdminSessionRevoke(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+	ctx := r.Context()
 	sid := r.PathValue("id")
-	if err := s.Store.RevokeSession(r.Context(), sid); err != nil {
+	targetSess, err := s.Store.GetSessionByID(ctx, sid)
+	if err != nil {
+		s.writeDomainError(w, err)
+		return
+	}
+	if _, ok := s.requireManageableTargetUser(w, r, actor, targetSess.UserID); !ok {
+		return
+	}
+	if err := s.Store.RevokeSession(ctx, sid); err != nil {
 		s.writeDomainError(w, err)
 		return
 	}
@@ -550,7 +598,13 @@ func (s *Server) handleAPIAdminSessionRevoke(w http.ResponseWriter, r *http.Requ
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleAPIAdminOwnerTransfer(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminOwnerTransfer(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.requireOwner(w, r, actor) {
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	var body struct {
 		UserID string `json:"user_id"`
 	}
@@ -558,7 +612,7 @@ func (s *Server) handleAPIAdminOwnerTransfer(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	targetID := strings.TrimSpace(body.UserID)
-	if err := s.Auth.TransferOwner(r.Context(), targetID); err != nil {
+	if err := s.Auth.TransferOwner(r.Context(), actor, targetID); err != nil {
 		s.writeDomainError(w, err)
 		return
 	}
@@ -934,7 +988,10 @@ func (s *Server) handleAPIAdminClientLogoDelete(w http.ResponseWriter, r *http.R
 	s.writeJSON(w, http.StatusOK, map[string]any{"logo_uri": ""})
 }
 
-func (s *Server) handleAPIAdminClientSecretReset(w http.ResponseWriter, r *http.Request, _ *store.Session, actor *store.User) {
+func (s *Server) handleAPIAdminClientSecretReset(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
 	ctx := r.Context()
 	id := r.PathValue("id")
 	c, err := s.Store.GetClient(ctx, id)
