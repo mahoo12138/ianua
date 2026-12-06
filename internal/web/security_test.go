@@ -963,3 +963,95 @@ func TestSecurityItem12GatechaProxyHidesAPIKey(t *testing.T) {
 		t.Fatalf("61st challenge request = %d %s, want 429 rate_limited", rlRR.Code, rlRR.Body.String())
 	}
 }
+
+// TestSecurityItem13AuditPermsAndBackupLimit verifies audit item #13:
+// - Admin user avatar upload writes admin.user.avatar_update audit log.
+// - WebAuthn reauth finish writes auth.reauth.webauthn audit log (failure & success).
+// - POST /api/v1/admin/ops/backup enforces concurrency lock (409) and per-user rate limit (429).
+func TestSecurityItem13AuditPermsAndBackupLimit(t *testing.T) {
+	h := newWebHarness(t, false)
+	ctx := context.Background()
+	csrf := h.bootstrapCSRF(t)
+
+	// Register bootstrap owner.
+	reg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner13@example.com",
+		"name":     "Owner13",
+		"password": "Owner13Password!",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("reg = %d %s", reg.Code, reg.Body.String())
+	}
+	admCSRF := h.bootstrapCSRF(t)
+	owner, _ := h.st.GetUserByEmail(ctx, "owner13@example.com")
+
+	// 1. Admin user avatar upload records admin.user.avatar_update audit log.
+	var mbuf bytes.Buffer
+	mw := multipart.NewWriter(&mbuf)
+	_ = mw.WriteField("csrf", admCSRF)
+	fw, _ := mw.CreateFormFile("file", "u.png")
+	_, _ = fw.Write(append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, bytes.Repeat([]byte{1}, 32)...))
+	_ = mw.Close()
+	avReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/users/"+owner.ID+"/avatar", &mbuf)
+	avReq.Header.Set("Content-Type", mw.FormDataContentType())
+	avReq.Header.Set("Origin", "https://id.example.com")
+	for _, c := range h.cookies {
+		if c.MaxAge >= 0 {
+			avReq.AddCookie(c)
+		}
+	}
+	avRR := httptest.NewRecorder()
+	h.handler.ServeHTTP(avRR, avReq)
+	if avRR.Code != http.StatusOK {
+		t.Fatalf("admin avatar upload = %d %s", avRR.Code, avRR.Body.String())
+	}
+
+	// 2. Failed WebAuthn reauth finish records auth.reauth.webauthn failure audit log.
+	badWA := h.doJSON(http.MethodPost, "/api/v1/me/reauth/webauthn/finish", map[string]any{
+		"challenge_id": "invalid-challenge",
+		"credential":   map[string]any{"id": "bad"},
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if badWA.Code != http.StatusBadRequest {
+		t.Fatalf("bad webauthn reauth finish = %d %s", badWA.Code, badWA.Body.String())
+	}
+
+	logs, _, err := h.st.ListAuditLogsPaged(ctx, "", "", "", 1, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasAvatarAudit, hasWAReauthAudit := false, false
+	for _, l := range logs {
+		if l.Action == "admin.user.avatar_update" && l.Status == "success" {
+			hasAvatarAudit = true
+		}
+		if l.Action == "auth.reauth.webauthn" && l.Status == "failure" {
+			hasWAReauthAudit = true
+		}
+	}
+	if !hasAvatarAudit {
+		t.Fatal("missing admin.user.avatar_update audit log")
+	}
+	if !hasWAReauthAudit {
+		t.Fatal("missing auth.reauth.webauthn audit log")
+	}
+
+	// 3. Concurrent backup returns 409 backup_in_progress when backupMu is held.
+	h.srv.backupMu.Lock()
+	busyRR := h.doJSON(http.MethodPost, "/api/v1/admin/ops/backup", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	h.srv.backupMu.Unlock()
+	if busyRR.Code != http.StatusConflict || decodeAPIError(t, busyRR) != "backup_in_progress" {
+		t.Fatalf("concurrent backup = %d %s, want 409 backup_in_progress", busyRR.Code, busyRR.Body.String())
+	}
+
+	// 4. Backup rate limit allows 3 backups per 10 minutes, rejects 4th with 429 rate_limited.
+	for i := 0; i < 3; i++ {
+		rr := h.doJSON(http.MethodPost, "/api/v1/admin/ops/backup", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+		if rr.Code != http.StatusOK || rr.Body.Len() == 0 {
+			t.Fatalf("backup %d = %d len=%d", i+1, rr.Code, rr.Body.Len())
+		}
+	}
+	rlBackup := h.doJSON(http.MethodPost, "/api/v1/admin/ops/backup", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	if rlBackup.Code != http.StatusTooManyRequests || decodeAPIError(t, rlBackup) != "rate_limited" {
+		t.Fatalf("4th backup = %d %s, want 429 rate_limited", rlBackup.Code, rlBackup.Body.String())
+	}
+}

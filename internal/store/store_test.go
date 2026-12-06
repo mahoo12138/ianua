@@ -703,4 +703,12 @@ func TestMilestone4AuditRotateBackupAndSettings(t *testing.T) {
 	if v, ok, _ := bStore.GetSetting(ctx, "cfg_b"); !ok || v != "2" {
 		t.Fatalf("backup DB missing expected setting, got (%q, %v)", v, ok)
 	}
+
+	// 5. Verify tightened permissions (0700 dir, 0600 db/backup files).
+	if dirInfo, err := os.Stat(filepath.Dir(backupPath)); err != nil || dirInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("backup dir perm = %v (err=%v), want 0700", dirInfo.Mode().Perm(), err)
+	}
+	if fileInfo, err := os.Stat(backupPath); err != nil || fileInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("backup file perm = %v (err=%v), want 0600", fileInfo.Mode().Perm(), err)
+	}
 }

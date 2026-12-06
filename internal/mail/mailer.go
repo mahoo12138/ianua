@@ -236,10 +236,12 @@ func (m *Mailer) deliverWith(ctx context.Context, smtpURI, fromCfg, siteName, to
 	defer client.Close()
 
 	if scheme == "smtp" && !disableSTARTTLS {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(tlsCfg); err != nil {
-				return fmt.Errorf("STARTTLS 失败: %w", err)
-			}
+		ok, _ := client.Extension("STARTTLS")
+		if !ok {
+			return errors.New("SMTP 服务器不支持 STARTTLS（已拒绝明文降级；如确需明文内网中继请显式配置 disable_starttls=true）")
+		}
+		if err := client.StartTLS(tlsCfg); err != nil {
+			return fmt.Errorf("STARTTLS 失败: %w", err)
 		}
 	}
 

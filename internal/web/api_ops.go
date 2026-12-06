@@ -573,6 +573,18 @@ func (s *Server) handleAPIAdminOpsBackup(w http.ResponseWriter, r *http.Request,
 	if !s.requirePrivileged(w, sess) {
 		return
 	}
+	if !s.backupMu.TryLock() {
+		s.audit(r, actor, "admin.backup.download", "failure", "system", "database", map[string]any{"error": "backup_in_progress"})
+		s.writeAPIError(w, http.StatusConflict, "backup_in_progress", "已有数据库备份任务正在进行，请稍后重试。")
+		return
+	}
+	defer s.backupMu.Unlock()
+
+	if !s.Auth.Limiter.Allow("backup:user:"+actor.ID, 3, 10*time.Minute) || !s.Auth.Limiter.Allow("backup:global", 5, 10*time.Minute) {
+		s.audit(r, actor, "admin.backup.download", "failure", "system", "database", map[string]any{"error": "rate_limited"})
+		s.writeDomainError(w, auth.ErrRateLimited)
+		return
+	}
 	tmpDir, err := os.MkdirTemp("", "ianua-backup-*")
 	if err != nil {
 		s.writeDomainError(w, err)

@@ -122,3 +122,57 @@ func TestMailerDisabledLogsFailure(t *testing.T) {
 		t.Fatalf("expected failed mail log, got %+v, err=%v", logs, err)
 	}
 }
+
+// TestSecurityItem13SMTPRejectsSTARTTLSDowngrade verifies that smtp:// without disable_starttls=true
+// fails closed when the server does not advertise STARTTLS (preventing MITM plaintext downgrade).
+func TestSecurityItem13SMTPRejectsSTARTTLSDowngrade(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "mail_downgrade.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	m := New("smtp://testuser:secret@smtp.example.com:587/", "noreply@example.com", "ianua", st, stubRenderer{})
+	m.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		clientConn, serverConn := net.Pipe()
+		go func() {
+			defer serverConn.Close()
+			w := bufio.NewWriter(serverConn)
+			r := bufio.NewReader(serverConn)
+			writeLine := func(s string) {
+				_, _ = w.WriteString(s + "\r\n")
+				_ = w.Flush()
+			}
+			writeLine("220 smtp.example.com ESMTP")
+			for {
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				upper := strings.ToUpper(strings.TrimSpace(line))
+				switch {
+				case strings.HasPrefix(upper, "EHLO"):
+					// Simulate STARTTLS stripping: omit STARTTLS from EHLO capabilities.
+					writeLine("250-smtp.example.com")
+					writeLine("250 AUTH PLAIN")
+				case upper == "QUIT":
+					writeLine("221 Bye")
+					return
+				default:
+					writeLine("250 Ok")
+				}
+			}
+		}()
+		return clientConn, nil
+	}
+
+	err = m.SendCode(ctx, "recovery_code", "alice@example.com", "999888", 15)
+	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
+		t.Fatalf("expected fail-closed STARTTLS downgrade error, got %v", err)
+	}
+	logs, err := st.ListMailLogs(ctx, 10)
+	if err != nil || len(logs) != 1 || logs[0].Status != "failed" {
+		t.Fatalf("expected failed mail log after STARTTLS downgrade rejection, got %+v, err=%v", logs, err)
+	}
+}

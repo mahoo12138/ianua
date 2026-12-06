@@ -36,10 +36,11 @@ type Store struct {
 // Open opens (or creates) the SQLite database at path, configures WAL + foreign keys,
 // and applies embedded migrations idempotently.
 func Open(path string) (*Store, error) {
-	if path != ":memory:" && !strings.HasPrefix(path, "file:") {
+	isFileDB := path != ":memory:" && !strings.HasPrefix(path, "file:")
+	if isFileDB {
 		dir := filepath.Dir(path)
 		if dir != "" && dir != "." {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return nil, fmt.Errorf("create db dir: %w", err)
 			}
 		}
@@ -71,7 +72,18 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if isFileDB {
+		tightenDBFilePerms(path)
+	}
 	return s, nil
+}
+
+func tightenDBFilePerms(dbPath string) {
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if _, err := os.Stat(p); err == nil {
+			_ = os.Chmod(p, 0o600)
+		}
+	}
 }
 
 func (s *Store) Close() error {
@@ -174,13 +186,16 @@ func (s *Store) CleanupExpired(ctx context.Context) error {
 func (s *Store) BackupTo(ctx context.Context, dstPath string) error {
 	dir := filepath.Dir(dstPath)
 	if dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("create backup dir: %w", err)
 		}
 	}
 	_ = os.Remove(dstPath)
-	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dstPath)
-	return err
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, dstPath); err != nil {
+		return err
+	}
+	_ = os.Chmod(dstPath, 0o600)
+	return nil
 }
 
 // StartCleanupLoop periodically cleans expired rows until ctx is canceled.

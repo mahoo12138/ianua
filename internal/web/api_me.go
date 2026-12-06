@@ -355,13 +355,16 @@ func (s *Server) handleAPIMeReauthWebAuthnFinish(w http.ResponseWriter, r *http.
 	}
 	parsed, err := protocol.ParseCredentialRequestResponseBody(bytes.NewReader(body.Credential))
 	if err != nil {
+		s.audit(r, user, "auth.reauth.webauthn", "failure", "user", user.ID, map[string]any{"err": "invalid_credential_payload"})
 		s.writeDomainError(w, auth.ErrWebAuthnInvalid)
 		return
 	}
 	if err := s.Auth.FinishWebAuthnReauth(r.Context(), sess, user, strings.TrimSpace(body.ChallengeID), s.clientIP(r), parsed); err != nil {
+		s.audit(r, user, "auth.reauth.webauthn", "failure", "user", user.ID, map[string]any{"err": err.Error()})
 		s.writeDomainError(w, err)
 		return
 	}
+	s.audit(r, user, "auth.reauth.webauthn", "success", "user", user.ID, nil)
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"privileged":       true,
 		"privileged_until": s.Auth.PrivilegedUntil(sess).Format(time.RFC3339),

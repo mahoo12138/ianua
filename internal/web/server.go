@@ -2,6 +2,7 @@ package web
 
 import (
 	"io/fs"
+	"sync"
 
 	"github.com/zitadel/oidc/v3/pkg/op"
 	"ianua/internal/auth"
@@ -24,4 +25,6 @@ type Server struct {
 	WebDistFS    fs.FS
 	OIDCProvider *op.Provider
 	OIDCStorage  *iooidc.Storage
+
+	backupMu sync.Mutex
 }

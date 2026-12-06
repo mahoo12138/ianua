@@ -454,6 +454,7 @@ func (s *Server) handleAPIAdminUserAvatarUpload(w http.ResponseWriter, r *http.R
 		return
 	}
 	s.removeOldAvatar(target.ID, oldPicture, newURL)
+	s.audit(r, actor, "admin.user.avatar_update", "success", "user", target.ID, nil)
 	s.writeJSON(w, http.StatusOK, map[string]any{"picture": newURL})
 }
 
