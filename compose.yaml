@@ -15,7 +15,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ianua:${IANUA_VERSION:-2.0.0}
+    image: ianua:${IANUA_VERSION:-0.1.0}
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-18086}:3000"

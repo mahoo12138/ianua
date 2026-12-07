@@ -4,11 +4,11 @@
 #   ./build.sh
 #
 # 从零构建：
-#   docker build -t ianua:2.0.0 .
+#   docker build -t ianua:0.1.0 .
 set -eu
 cd "$(dirname "$0")"
 
-VERSION=${IANUA_VERSION:-2.0.0}
+VERSION=${IANUA_VERSION:-0.1.0}
 
 case "$(uname -m)" in
   arm64 | aarch64) ARCH=arm64 ;;
