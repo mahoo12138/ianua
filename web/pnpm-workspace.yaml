@@ -1,0 +1,5 @@
+# pnpm 12 起，依赖的构建脚本默认不执行，需要显式放行（ERR_PNPM_IGNORED_BUILDS）。
+# esbuild 的自举脚本必须跑，否则 vite 构建时拿不到二进制。
+# 键名是 allowBuilds（pnpm 10 时代叫 onlyBuiltDependencies），且必须是 map 形式。
+allowBuilds:
+  esbuild: true

@@ -9,7 +9,9 @@ FROM node:22-alpine AS web-build
 WORKDIR /web
 RUN corepack enable
 
-COPY web/package.json web/pnpm-lock.yaml ./
+# pnpm-workspace.yaml 也要一起 COPY：pnpm 12 把 allowBuilds 配置放在那里，
+# 只拷 package.json 和锁文件会让 install 报 ERR_PNPM_IGNORED_BUILDS。
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY web ./
