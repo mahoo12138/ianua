@@ -35,8 +35,9 @@ COPY static ./static
 COPY --from=web-build /web/dist ./web/dist
 
 ARG TARGETARCH
+ARG VERSION=dev
 RUN GOOS=linux GOARCH="${TARGETARCH:-amd64}" \
-    go build -trimpath -ldflags="-s -w" -o /out/ianua .
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ianua .
 
 # /data 供 SQLite (ianua.db) 与自定义模板挂卷；预建目录并设非 root 属主
 RUN mkdir -p /data && touch /data/.keep && chown -R 10001:10001 /data

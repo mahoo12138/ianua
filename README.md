@@ -2,16 +2,16 @@
 
 Latin for *"door"*. **ianua** is a single-binary, self-hosted Identity Provider (IdP) and OpenID Connect (OIDC) server built for homelabs and small teams: **static pure-Go binary (`CGO_ENABLED=0`) + embedded SQLite (`modernc.org/sqlite`) + embedded React SPA**, shipping as a minimal `FROM scratch` container image with zero external CDN dependencies.
 
-> [中文文档 (README_zh.md)](README_zh.md) · [Headless Theme SDK](docs/theme-sdk.md) · [App Integration Guides](docs/integrations.md) · [Roadmap](docs/roadmap.md)
+> [中文文档 (README_zh.md)](README_zh.md) · [Changelog](CHANGELOG.md) · [Headless Theme SDK](docs/theme-sdk.md) · [App Integration Guides](docs/integrations.md) · [Roadmap](docs/roadmap.md)
 
 ---
 
-## Highlights (`v2.5`)
+## Highlights (`v0.2.0`)
 
 - **Single Binary, Single SQLite**: Portal UI, Account Center, Admin Console, OIDC Provider, SQLite storage, and local asset serving compiled into one static executable.
 - **Full Authentication Suite**:
-  - Password login (Argon2id + anti-enumeration timing), Passkey (WebAuthn Conditional UI), Email Passwordless (6-digit code & single-use confirmation link), and **Upstream OAuth2 / OIDC Federated Login** (GitHub, Google, generic OIDC with PKCE & OIDC Discovery).
-  - **Strict Account Takeover Protection**: Upstream OAuth2/OIDC logins **never silently auto-merge** by email — users explicitly bind external accounts in Account Settings or register a new account when allowed/invited.
+  - Password login (Argon2id + anti-enumeration timing), Passkey (WebAuthn Conditional UI), Email Passwordless (6-digit code & single-use confirmation link), and **Upstream OAuth2 / OIDC Federated Login** (GitHub, Google, generic OIDC with PKCE, OIDC Discovery, and `id_token` claims fallback).
+  - **Strict Account Takeover Protection**: Upstream OAuth2/OIDC logins **never silently auto-merge** by email — users explicitly bind external accounts in Account Settings (or register a new account when allowed/invited), and admins can inspect and unbind external connections from User Detail with full audit logging.
   - **2FA / MFA**: TOTP authenticator apps with QR setup + 10 one-time recovery codes, FIDO2 hardware security keys, and a 15-minute privileged re-authentication window.
 - **Standard OIDC Provider (`zitadel/oidc/v3`)**:
   - `authorization_code` + PKCE (`S256`), rotating `refresh_token` with family replay revocation, `client_credentials`, Discovery, JWKS (`RS256`), Introspection, Revocation, UserInfo, and End Session.
@@ -64,11 +64,12 @@ SMTP_FROM=no-reply@example.com
 ### CLI Commands
 
 ```sh
-./ianua                   # Start HTTP server
-./ianua -health           # Built-in healthcheck probe for scratch containers
-./ianua -version          # Print build version
-./ianua backup -out /path/to/backup.db   # Online SQLite VACUUM INTO snapshot
-./ianua key rotate        # Rotate active OIDC RSA-2048 signing key
+./ianua                                       # Start HTTP server
+./ianua -health                               # Built-in healthcheck probe for scratch containers
+./ianua -version                              # Print build version
+./ianua backup -out /path/to/backup.db        # Online SQLite VACUUM INTO snapshot
+./ianua reset-owner -email admin@example.com  # Emergency site owner transfer
+./ianua reset-password -email user@example.com # Emergency password reset & revoke all sessions
 ```
 
 ---
@@ -79,18 +80,20 @@ All environment variables are documented in [.env.example](.env.example). SMTP, 
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `PUBLIC_BASE_URL` | Yes | `http://localhost:3000` | Public origin for browser access and default OIDC Issuer |
+| `PUBLIC_BASE_URL` | Yes | `https://id.example.com` | Public origin for browser access and default OIDC Issuer |
 | `MASTER_SECRET` | Yes | — | 64-char hex (32 bytes) used to derive AEAD, session, and OIDC keys via HKDF-SHA256 |
 | `OIDC_ISSUER` | | Same as `PUBLIC_BASE_URL` | Optional dedicated OIDC issuer origin |
 | `UI_BASE_PATH` | | `/` | Optional subpath mount for UI & Admin (OIDC protocol endpoints stay at root per RFC 8414) |
 | `LISTEN_ADDR` | | `:3000` | HTTP listen address |
-| `SITE_NAME` | | `ianua` | Default display name (can be customized in Admin → Appearance) |
+| `SITE_NAME` | | `Mahoo ID` | Default display name (can be customized in Admin → Appearance) |
 | `ADMIN_EMAILS` | | Empty | Comma-separated emergency admin allowlist |
-| `TRUST_PROXY` | | `false` (`true` in compose) | Trust `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Proto` from reverse proxy |
+| `TRUST_PROXY` | | `false` | Trust `X-Forwarded-For` / `X-Real-IP` / `X-Forwarded-Proto` from reverse proxy |
+| `TRUSTED_PROXY_CIDRS` | | Empty | Comma-separated proxy CIDRs trusted when `TRUST_PROXY=true` |
 | `DB_PATH` | | `/data/ianua.db` | SQLite database path |
 | `CUSTOM_TEMPLATES_DIR` | | `/data/custom-templates` | External theme/template override directory |
 | `ALLOW_THEME_UPLOAD` | | `false` | Enable ZIP theme import from Admin Console |
-| `ALLOW_PRIVATE_OUTBOUND` | | `false` | Allow outbound requests (OIDC discovery, SMTP/S3/GateCHA) to private RFC1918 networks |
+| `OUTBOUND_ALLOW_CIDRS` | | Empty | Comma-separated private CIDRs allowed for outbound requests (OIDC discovery, SMTP/S3/GateCHA) |
+| `ARGON2_MAX_CONCURRENCY` | | `2` | Max concurrent Argon2id hashes to bound memory usage (~64 MiB each) |
 | `SMTP_URI` / `SMTP_FROM` | | Empty | Initial SMTP/SMTPS settings (can be overridden in DB) |
 | `S3_*` | | Empty | Initial S3-compatible object storage settings (falls back to local disk) |
 | `GATECHA_*` | | Empty | Initial GateCHA / ALTCHA PoW human verification settings |

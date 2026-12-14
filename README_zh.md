@@ -2,16 +2,16 @@
 
 拉丁语「门」。**ianua** 是面向自托管生态与小团队的单二进制统一身份中心与 OpenID Connect（OIDC）身份提供方（IdP）：**纯 Go 静态编译（`CGO_ENABLED=0`）+ 内嵌 SQLite（`modernc.org/sqlite`）+ 内嵌 React SPA**，`FROM scratch` 极简镜像，零外部 CDN 依赖。
 
-> [English README](README.md) · [Headless 主题开发指南](docs/theme-sdk.md) · [常见自托管应用接入指南](docs/integrations.md) · [迭代路线图](docs/roadmap.md)
+> [English README](README.md) · [更新日志 (CHANGELOG.md)](CHANGELOG.md) · [Headless 主题开发指南](docs/theme-sdk.md) · [常见自托管应用接入指南](docs/integrations.md) · [迭代路线图](docs/roadmap.md)
 
 ---
 
-## 核心特性（`v2.5`）
+## 核心特性（`v0.2.0`）
 
 - **单二进制 + 单 SQLite**：登录门户、个人身份中心、管理后台、OIDC Provider、SQLite 持久化与本地静态资源全部编译进单个静态可执行文件。
 - **全形态登录与多因素认证**：
-  - 支持密码登录（Argon2id + 防枚举计时均衡）、Passkey（WebAuthn 无密码与浏览器 Conditional UI）、邮箱无密码登录（6 位一次性验证码与单次确认链接），以及 **通用上游 OAuth2 / OIDC 联合登录**（内置 GitHub、Google 与通用 OIDC 预设，支持 OIDC 自动发现与 PKCE）。
-  - **严格防账号接管策略**：上游 OAuth2 / OIDC 登录**绝不按邮箱静默自动合并已有账号**——仅支持在个人中心显式绑定/解绑，或在允许注册/持有邀请链接时创建全新账号；解绑时内置防锁定保护。
+  - 支持密码登录（Argon2id + 防枚举计时均衡）、Passkey（WebAuthn 无密码与浏览器 Conditional UI）、邮箱无密码登录（6 位一次性验证码与单次确认链接），以及 **通用上游 OAuth2 / OIDC 联合登录**（内置 GitHub、Google 与通用 OIDC 预设，支持 OIDC 自动发现、PKCE 及无 UserInfo 时的 `id_token` 回退解析）。
+  - **严格防账号接管策略**：上游 OAuth2 / OIDC 登录**绝不按邮箱静默自动合并已有账号**——仅支持在个人中心显式绑定/解绑（内置防锁定保护），或在允许注册/持有邀请链接时创建全新账号；管理员亦可在后台用户详情页查看与解绑外部账号并留存审计日志。
   - **两步验证（MFA）**：TOTP 身份验证器（二维码扫码 + 10 条一次性恢复码）、FIDO2 硬件安全密钥，以及敏感操作 15 分钟二次认证特权窗口。
 - **标准 OIDC Provider（基于 `zitadel/oidc/v3`）**：
   - 支持 `authorization_code` + PKCE（`S256`）、`refresh_token` 轮换与重放家族吊销、`client_credentials`，提供 Discovery、JWKS（`RS256`）、Introspection、Revocation、UserInfo、End Session 端点。
@@ -64,11 +64,12 @@ SMTP_FROM=no-reply@example.com
 ### 内置 CLI 子命令
 
 ```sh
-./ianua                                  # 启动 HTTP 服务
-./ianua -health                          # scratch 容器内置健康检查探针
-./ianua -version                         # 查看构建版本
-./ianua backup -out /path/to/backup.db   # 执行在线 SQLite VACUUM INTO 热备份
-./ianua key rotate                       # 轮转 OIDC Active 签名密钥
+./ianua                                        # 启动 HTTP 服务
+./ianua -health                                # scratch 容器内置健康检查探针
+./ianua -version                               # 查看构建版本
+./ianua backup -out /path/to/backup.db         # 执行在线 SQLite VACUUM INTO 热备份
+./ianua reset-owner -email admin@example.com   # 紧急重置站点所有者
+./ianua reset-password -email user@example.com # 紧急重置用户密码并吊销全部会话
 ```
 
 ---
@@ -79,18 +80,20 @@ SMTP_FROM=no-reply@example.com
 
 | 变量 | 必填 | 默认值 | 说明 |
 |---|---|---|---|
-| `PUBLIC_BASE_URL` | ✅ | `http://localhost:3000` | 浏览器访问的门户基址，同时作为默认 OIDC Issuer |
+| `PUBLIC_BASE_URL` | ✅ | `https://id.example.com` | 浏览器访问的门户基址，同时作为默认 OIDC Issuer |
 | `MASTER_SECRET` | ✅ | — | 64 位 hex（32 字节），通过 HKDF-SHA256 派生 AEAD / OIDC / 会话签名子密钥 |
 | `OIDC_ISSUER` | | 同 `PUBLIC_BASE_URL` | 独立协议域（可选） |
 | `UI_BASE_PATH` | | `/` | 门户与管理后台子路径挂载（OIDC 协议端点保持根路径以符合 RFC 8414） |
 | `LISTEN_ADDR` | | `:3000` | HTTP 监听地址 |
-| `SITE_NAME` | | `ianua` | 默认站点名称（可在后台「外观」动态定制） |
+| `SITE_NAME` | | `Mahoo ID` | 默认站点名称（可在后台「外观」动态定制） |
 | `ADMIN_EMAILS` | | 空 | 逗号分隔的应急管理员邮箱白名单 |
-| `TRUST_PROXY` | | `false`（compose 默认 `true`） | 反向代理后开启，正确读取真实客户端 IP 与协议头 |
+| `TRUST_PROXY` | | `false` | 反向代理后开启，正确读取真实客户端 IP 与协议头 |
+| `TRUSTED_PROXY_CIDRS` | | 空 | 开启 `TRUST_PROXY` 时仅信任的反向代理网段白名单（逗号分隔 CIDR） |
 | `DB_PATH` | | `/data/ianua.db` | SQLite 数据库文件路径 |
 | `CUSTOM_TEMPLATES_DIR` | | `/data/custom-templates` | 外部自定义主题/模板覆写目录 |
 | `ALLOW_THEME_UPLOAD` | | `false` | 是否允许在后台 Web 端导入主题 `.zip` 包 |
-| `ALLOW_PRIVATE_OUTBOUND` | | `false` | 是否允许出站请求（OIDC 发现、SMTP/S3/GateCHA）访问私网地址 |
+| `OUTBOUND_ALLOW_CIDRS` | | 空 | 允许出站请求（OIDC 发现、SMTP/S3/GateCHA）访问的私网 CIDR 白名单（逗号分隔） |
+| `ARGON2_MAX_CONCURRENCY` | | `2` | Argon2id 最大并发哈希数，防止高并发登录导致内存溢出（单次约 64MiB） |
 | `SMTP_URI` / `SMTP_FROM` | | 空 | SMTP / SMTPS 初始配置 |
 | `S3_*` | | 空 | S3 兼容对象存储初始配置（留空自动回退本地存储） |
 | `GATECHA_*` | | 空 | GateCHA / ALTCHA PoW 人机验证初始配置 |

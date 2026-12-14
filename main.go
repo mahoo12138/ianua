@@ -31,13 +31,21 @@ import (
 	"ianua/internal/web"
 )
 
+var version = "dev"
+
 func main() {
 	if len(os.Args) >= 2 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	}
 
 	health := flag.Bool("health", false, "probe local /healthz and exit")
+	showVersion := flag.Bool("version", false, "print build version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		os.Stdout.WriteString(version + "\n")
+		os.Exit(0)
+	}
 
 	if *health {
 		listen := os.Getenv("LISTEN_ADDR")
