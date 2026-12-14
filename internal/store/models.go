@@ -227,3 +227,53 @@ type WebAuthnChallenge struct {
 	ExpiresAt   time.Time
 	CreatedAt   time.Time
 }
+
+type OAuthProvider struct {
+	ID              string
+	Slug            string
+	Name            string
+	Kind            string // "github" | "google" | "oidc"
+	ClientID        string
+	ClientSecretEnc []byte
+	IssuerURL       string
+	AuthURL         string
+	TokenURL        string
+	UserInfoURL     string
+	Scopes          string
+	Icon            string
+	Enabled         bool
+	AllowSignup     bool
+	DisplayOrder    int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type ExternalIdentity struct {
+	ID              string
+	UserID          string
+	ProviderID      string
+	ProviderSlug    string
+	ProviderName    string
+	ProviderKind    string
+	ProviderIcon    string
+	ProviderSubject string
+	ProviderEmail   string
+	AccountName     string
+	AccountAvatar   string
+	CreatedAt       time.Time
+	LastUsedAt      time.Time
+}
+
+type OAuthState struct {
+	StateHash    string
+	ProviderID   string
+	Mode         string // "login" | "bind"
+	UserID       string
+	CodeVerifier string
+	Nonce        string
+	AuthReqID    string
+	ReturnTo     string
+	InviteToken  string
+	ExpiresAt    time.Time
+	CreatedAt    time.Time
+}

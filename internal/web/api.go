@@ -124,6 +124,22 @@ func mapDomainError(err error) (status int, code, msg string) {
 		return http.StatusBadRequest, "no_passkeys", err.Error()
 	case errors.Is(err, auth.ErrEmailLoginDisabled):
 		return http.StatusForbidden, "email_login_disabled", err.Error()
+	case errors.Is(err, auth.ErrOAuthProviderDisabled):
+		return http.StatusBadRequest, "oauth_provider_disabled", err.Error()
+	case errors.Is(err, auth.ErrOAuthStateInvalid):
+		return http.StatusBadRequest, "oauth_state_invalid", err.Error()
+	case errors.Is(err, auth.ErrOAuthEmailConflict):
+		return http.StatusConflict, "oauth_email_conflict", err.Error()
+	case errors.Is(err, auth.ErrOAuthEmailRequired):
+		return http.StatusBadRequest, "oauth_email_required", err.Error()
+	case errors.Is(err, auth.ErrOAuthSignupDisabled):
+		return http.StatusForbidden, "oauth_signup_disabled", err.Error()
+	case errors.Is(err, auth.ErrExternalIdentityTaken):
+		return http.StatusConflict, "external_identity_taken", err.Error()
+	case errors.Is(err, auth.ErrLastLoginMethod):
+		return http.StatusBadRequest, "last_login_method", err.Error()
+	case errors.Is(err, store.ErrOAuthSlugExists):
+		return http.StatusConflict, "oauth_slug_exists", "该提供商标识（Slug）已存在。"
 	case errors.Is(err, store.ErrActiveKeyProtected):
 		return http.StatusBadRequest, "active_key_protected", "当前正在使用的签名密钥不可删除，请先执行轮换。"
 	case errors.Is(err, store.ErrGroupExists):

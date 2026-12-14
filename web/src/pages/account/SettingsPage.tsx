@@ -5,6 +5,7 @@ import {
   FingerprintIcon,
   KeyRoundIcon,
   LaptopIcon,
+  Link2Icon,
   RefreshCwIcon,
   ShieldCheckIcon,
   Trash2Icon,
@@ -55,6 +56,8 @@ import {
   ApiError,
   api,
   type AuditLogDTO,
+  type AvailableOAuthProviderDTO,
+  type ExternalIdentityDTO,
   type MeConsentDTO,
   type MeResponse,
   type MeSessionDTO,
@@ -74,6 +77,7 @@ type SettingsTab =
   | "password"
   | "mfa"
   | "webauthn"
+  | "connections"
   | "sessions"
   | "apps"
   | "activity";
@@ -83,6 +87,7 @@ function normalizeTab(raw: string | null): SettingsTab {
     raw === "password" ||
     raw === "mfa" ||
     raw === "webauthn" ||
+    raw === "connections" ||
     raw === "sessions" ||
     raw === "apps" ||
     raw === "activity"
@@ -154,7 +159,10 @@ export function SettingsPage() {
   const [waErr, setWaErr] = useState("");
   const [waBusy, setWaBusy] = useState(false);
 
-  // Sessions, Consents & Security Activity state
+  // External Connections, Sessions, Consents & Security Activity state
+  const [connections, setConnections] = useState<ExternalIdentityDTO[]>([]);
+  const [availableProviders, setAvailableProviders] = useState<AvailableOAuthProviderDTO[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(false);
   const [sessions, setSessions] = useState<MeSessionDTO[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [consents, setConsents] = useState<MeConsentDTO[]>([]);
@@ -204,6 +212,19 @@ export function SettingsPage() {
     }
   }, [translateError]);
 
+  const loadConnections = useCallback(async () => {
+    setConnectionsLoading(true);
+    try {
+      const res = await api.meConnections();
+      setConnections(res.connections ?? []);
+      setAvailableProviders(res.providers ?? []);
+    } catch (err) {
+      toastManager.add({ title: translateError(err), type: "error" });
+    } finally {
+      setConnectionsLoading(false);
+    }
+  }, [translateError]);
+
   const loadActivity = useCallback(async () => {
     setActivityLoading(true);
     try {
@@ -221,14 +242,29 @@ export function SettingsPage() {
   }, [loadMe]);
 
   useEffect(() => {
-    if (tab === "sessions") {
+    const msg = searchParams.get("msg");
+    const err = searchParams.get("err");
+    if (msg || err) {
+      if (msg) toastManager.add({ title: msg, type: "success" });
+      if (err) toastManager.add({ title: err, type: "error" });
+      const next = new URLSearchParams(searchParams);
+      next.delete("msg");
+      next.delete("err");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (tab === "connections") {
+      void loadConnections();
+    } else if (tab === "sessions") {
       void loadSessions();
     } else if (tab === "apps") {
       void loadConsents();
     } else if (tab === "activity") {
       void loadActivity();
     }
-  }, [tab, loadSessions, loadConsents, loadActivity]);
+  }, [tab, loadConnections, loadSessions, loadConsents, loadActivity]);
 
   const handleTabChange = (next: string) => {
     const valid = normalizeTab(next);
@@ -617,6 +653,22 @@ export function SettingsPage() {
     }
   };
 
+  const handleUnbindConnection = (connectionId: string) => {
+    withReauthGuard(async () => {
+      try {
+        await api.meDeleteConnection(connectionId);
+        toastManager.add({ title: t("settings.connectionsUnboundMsg"), type: "success" });
+        await loadConnections();
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "reauth_required") {
+          requireReauth(() => void handleUnbindConnection(connectionId));
+        } else {
+          toastManager.add({ title: translateError(err), type: "error" });
+        }
+      }
+    });
+  };
+
   if (loading) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">
@@ -702,6 +754,10 @@ export function SettingsPage() {
           <TabsTab value="webauthn">
             <FingerprintIcon className="size-4" />
             {t("settings.tabWebauthn")}
+          </TabsTab>
+          <TabsTab value="connections">
+            <Link2Icon className="size-4" />
+            {t("settings.tabConnections")}
           </TabsTab>
           <TabsTab value="sessions">
             <LaptopIcon className="size-4" />
@@ -1018,6 +1074,138 @@ export function SettingsPage() {
               <Button onClick={() => openWebAuthnModal("webauthn")} variant="outline">
                 {t("settings.securityKeyAdd")}
               </Button>
+            </CardContent>
+          </Card>
+        </TabsPanel>
+
+        <TabsPanel className="space-y-4 pt-4" value="connections">
+          {!me.session.privileged && (
+            <Alert variant="info">
+              <AlertDescription>{t("settings.reauthNotice")}</AlertDescription>
+              <AlertAction>
+                <Button
+                  onClick={() => requireReauth(() => void loadMe())}
+                  size="sm"
+                  variant="outline"
+                >
+                  {t("settings.reauthVerifyBtn")}
+                </Button>
+              </AlertAction>
+            </Alert>
+          )}
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">{t("settings.connectionsLinkedTitle")}</CardTitle>
+              <CardDescription>{t("settings.connectionsDesc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="divide-y">
+              {connectionsLoading ? (
+                <div className="space-y-3 py-2">
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : connections.length > 0 ? (
+                connections.map((conn) => (
+                  <div
+                    key={conn.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-sm">{conn.provider_name}</span>
+                        <Badge size="sm" variant="outline">
+                          {conn.provider_kind.toUpperCase()}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {conn.account_name || conn.provider_email || conn.provider_subject}
+                        {conn.provider_email && conn.account_name && conn.provider_email !== conn.account_name
+                          ? ` · ${conn.provider_email}`
+                          : ""}
+                        {conn.last_used_at
+                          ? ` · ${t("settings.connectionsLastUsed", { time: formatTime(conn.last_used_at) })}`
+                          : ""}
+                      </p>
+                    </div>
+                    <AlertDialog>
+                      <AlertDialogTrigger render={<Button size="sm" variant="outline" />}>
+                        <Trash2Icon />
+                        {t("settings.connectionsUnbindBtn")}
+                      </AlertDialogTrigger>
+                      <AlertDialogPopup>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>
+                            {t("settings.connectionsUnbindTitle", { name: conn.provider_name })}
+                          </AlertDialogTitle>
+                          <AlertDialogDescription>
+                            {t("settings.connectionsUnbindDesc")}
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogClose render={<Button variant="outline" />}>
+                            {t("common.cancel")}
+                          </AlertDialogClose>
+                          <AlertDialogClose
+                            render={
+                              <Button
+                                onClick={() => handleUnbindConnection(conn.id)}
+                                variant="destructive"
+                              />
+                            }
+                          >
+                            {t("settings.connectionsUnbindBtn")}
+                          </AlertDialogClose>
+                        </AlertDialogFooter>
+                      </AlertDialogPopup>
+                    </AlertDialog>
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-muted-foreground">{t("settings.connectionsLinkedEmpty")}</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">{t("settings.connectionsAvailableTitle")}</CardTitle>
+            </CardHeader>
+            <CardContent className="divide-y">
+              {connectionsLoading ? (
+                <div className="space-y-3 py-2">
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : availableProviders.length > 0 ? (
+                availableProviders.map((prov) => (
+                  <div
+                    key={prov.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-sm">{prov.name}</span>
+                      <Badge size="sm" variant="outline">
+                        {prov.kind.toUpperCase()}
+                      </Badge>
+                    </div>
+                    {prov.linked ? (
+                      <Badge variant="success">{t("settings.connectionsBoundBadge")}</Badge>
+                    ) : (
+                      <Button
+                        render={<a href={prov.bind_url} />}
+                        size="sm"
+                        variant="outline"
+                      >
+                        <Link2Icon />
+                        {t("settings.connectionsBindBtn")}
+                      </Button>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {t("settings.connectionsAvailableEmpty")}
+                </p>
+              )}
             </CardContent>
           </Card>
         </TabsPanel>

@@ -108,7 +108,7 @@ func (s *Server) buildAuthContext(r *http.Request, d *ui.PageData) ui.AuthContex
 		Passkey: ui.AuthPasskeyContext{
 			Enabled: d.PasskeyEnabled && !d.Reauth,
 		},
-		OAuthProviders: []ui.AuthOAuthProviderDTO{},
+		OAuthProviders: s.buildAuthOAuthProviders(r, flow, d),
 		Params:         params,
 		State: ui.AuthStateContext{
 			Title:        d.Title,

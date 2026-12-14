@@ -159,6 +159,7 @@ func (s *Store) CleanupExpired(ctx context.Context) error {
 		`DELETE FROM oidc_auth_requests WHERE expires_at < ?`,
 		`DELETE FROM oidc_consents WHERE expires_at < ?`,
 		`DELETE FROM oidc_tokens WHERE expires_at < ?`,
+		`DELETE FROM oauth_states WHERE expires_at < ?`,
 	}
 	for i, q := range queries {
 		var err error

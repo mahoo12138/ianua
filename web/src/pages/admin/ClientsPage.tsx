@@ -52,6 +52,64 @@ const emptyDraft: ClientFormDraft = {
   allowed_group_ids: [],
 };
 
+interface AppPreset {
+  id: string;
+  label: string;
+  client_name: string;
+  callback_path: string;
+  scope: string;
+  token_endpoint_auth_method: "client_secret_basic" | "client_secret_post" | "none";
+  description: string;
+}
+
+const selfHostedPresets: AppPreset[] = [
+  {
+    id: "gitea",
+    label: "Gitea / Forgejo",
+    client_name: "Gitea",
+    callback_path: "/user/oauth2/ianua/callback",
+    scope: "openid profile email groups",
+    token_endpoint_auth_method: "client_secret_basic",
+    description: "Self-hosted Git service",
+  },
+  {
+    id: "memos",
+    label: "Memos",
+    client_name: "Memos",
+    callback_path: "/auth/callback",
+    scope: "openid profile email",
+    token_endpoint_auth_method: "client_secret_post",
+    description: "Privacy-first lightweight note-taking",
+  },
+  {
+    id: "beszel",
+    label: "Beszel",
+    client_name: "Beszel",
+    callback_path: "/api/oauth2-redirect",
+    scope: "openid profile email",
+    token_endpoint_auth_method: "client_secret_basic",
+    description: "Lightweight server resource monitoring",
+  },
+  {
+    id: "grafana",
+    label: "Grafana",
+    client_name: "Grafana",
+    callback_path: "/login/generic_oauth",
+    scope: "openid profile email groups",
+    token_endpoint_auth_method: "client_secret_basic",
+    description: "Observability and metrics dashboards",
+  },
+  {
+    id: "outline",
+    label: "Outline",
+    client_name: "Outline",
+    callback_path: "/auth/oidc.callback",
+    scope: "openid profile email",
+    token_endpoint_auth_method: "client_secret_post",
+    description: "Team knowledge base & wiki",
+  },
+];
+
 export function ClientsPage() {
   const { t, translateError, formatTime } = useI18n();
   const navigate = useNavigate();
@@ -143,6 +201,39 @@ export function ClientsPage() {
                 <SheetTitle>{t("admin.clientsCreateTitle")}</SheetTitle>
               </SheetHeader>
               <SheetPanel>
+                <div className="mb-4 space-y-2 rounded-lg border bg-muted/30 p-3">
+                  <div className="text-xs font-medium text-muted-foreground">
+                    {t("admin.clientsPresetsLabel")}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selfHostedPresets.map((preset) => (
+                      <Button
+                        key={preset.id}
+                        onClick={() => {
+                          const origin = window.location.origin;
+                          setDraft({
+                            ...emptyDraft,
+                            client_name: preset.client_name,
+                            client_uri: origin,
+                            redirect_uris_text: origin + preset.callback_path,
+                            scope: preset.scope,
+                            token_endpoint_auth_method: preset.token_endpoint_auth_method,
+                            description: preset.description,
+                          });
+                          toastManager.add({
+                            title: t("admin.clientsPresetApplied", { name: preset.label }),
+                            type: "info",
+                          });
+                        }}
+                        size="xs"
+                        type="button"
+                        variant="outline"
+                      >
+                        {preset.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
                 <ClientFormFields draft={draft} groups={groups} onChange={setDraft} themes={themes} />
               </SheetPanel>
               <SheetFooter>

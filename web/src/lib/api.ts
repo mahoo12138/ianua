@@ -369,6 +369,69 @@ export interface OIDCKeyDTO {
   created_at: string;
 }
 
+export interface ExternalIdentityDTO {
+  id: string;
+  provider_id: string;
+  provider_slug: string;
+  provider_name: string;
+  provider_kind: "github" | "google" | "oidc";
+  provider_icon: string;
+  provider_subject: string;
+  provider_email: string;
+  account_name: string;
+  account_avatar: string;
+  created_at: string;
+  last_used_at: string;
+}
+
+export interface AvailableOAuthProviderDTO {
+  id: string;
+  slug: string;
+  name: string;
+  kind: "github" | "google" | "oidc";
+  icon: string;
+  bind_url: string;
+  linked: boolean;
+}
+
+export interface AdminOAuthProviderDTO {
+  id: string;
+  slug: string;
+  name: string;
+  kind: "github" | "google" | "oidc";
+  client_id: string;
+  has_client_secret: boolean;
+  issuer_url: string;
+  auth_url: string;
+  token_url: string;
+  userinfo_url: string;
+  scopes: string;
+  icon: string;
+  enabled: boolean;
+  allow_signup: boolean;
+  display_order: number;
+  callback_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OAuthProviderInput {
+  slug: string;
+  name: string;
+  kind: "github" | "google" | "oidc";
+  client_id: string;
+  client_secret?: string;
+  issuer_url?: string;
+  auth_url?: string;
+  token_url?: string;
+  userinfo_url?: string;
+  scopes?: string;
+  icon?: string;
+  enabled: boolean;
+  allow_signup: boolean;
+  display_order: number;
+}
+
 let csrfToken = "";
 
 export function setCsrfToken(token: string) {
@@ -467,6 +530,12 @@ export const api = {
   meConsents: () => request<{ items: MeConsentDTO[] }>("/me/consents"),
   meRevokeConsent: (clientId: string) =>
     request<{ ok: boolean }>(`/me/consents/${encodeURIComponent(clientId)}`, { method: "DELETE" }),
+  meConnections: () =>
+    request<{ connections: ExternalIdentityDTO[]; providers: AvailableOAuthProviderDTO[] }>(
+      "/me/connections"
+    ),
+  meDeleteConnection: (id: string) =>
+    request<{ ok: boolean }>(`/me/connections/${encodeURIComponent(id)}`, { method: "DELETE" }),
   meActivity: () => request<{ items: AuditLogDTO[] }>("/me/activity"),
   reauth: (password: string) =>
     request<{ privileged: boolean; privileged_until: string }>("/me/reauth", {
@@ -790,6 +859,33 @@ export const api = {
       method: "POST",
       body: {},
     }),
+  adminOAuthProviders: () =>
+    request<{ items: AdminOAuthProviderDTO[] }>("/admin/oauth-providers"),
+  adminCreateOAuthProvider: (payload: OAuthProviderInput) =>
+    request<{ provider: AdminOAuthProviderDTO }>("/admin/oauth-providers", {
+      method: "POST",
+      body: payload,
+    }),
+  adminUpdateOAuthProvider: (id: string, payload: Partial<OAuthProviderInput>) =>
+    request<{ provider: AdminOAuthProviderDTO }>(
+      `/admin/oauth-providers/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: payload,
+      }
+    ),
+  adminDeleteOAuthProvider: (id: string) =>
+    request<{ ok: boolean }>(`/admin/oauth-providers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  adminTestOAuthProvider: (id: string) =>
+    request<{ ok: boolean; auth_url: string; token_url: string; userinfo_url: string }>(
+      `/admin/oauth-providers/${encodeURIComponent(id)}/test`,
+      {
+        method: "POST",
+        body: {},
+      }
+    ),
   adminOIDCKeys: () => request<{ items: OIDCKeyDTO[] }>("/admin/ops/keys"),
   adminRotateOIDCKey: () =>
     request<{ active_kid: string; items: OIDCKeyDTO[] }>("/admin/ops/keys/rotate", {
