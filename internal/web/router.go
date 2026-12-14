@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	uiMux.HandleFunc("POST /api/v1/admin/users/{id}/password", s.apiAdminMutation(s.handleAPIAdminUserPassword))
 	uiMux.HandleFunc("POST /api/v1/admin/users/{id}/mfa/reset", s.apiAdminMutation(s.handleAPIAdminUserMFAReset))
 	uiMux.HandleFunc("DELETE /api/v1/admin/users/{id}/webauthn/{credID}", s.apiAdminMutation(s.handleAPIAdminUserWebAuthnDelete))
+	uiMux.HandleFunc("DELETE /api/v1/admin/users/{id}/connections/{connID}", s.apiAdminMutation(s.handleAPIAdminUserConnectionDelete))
 	uiMux.HandleFunc("PATCH /api/v1/admin/users/{id}/state", s.apiAdminMutation(s.handleAPIAdminUserState))
 	uiMux.HandleFunc("DELETE /api/v1/admin/users/{id}", s.apiAdminMutation(s.handleAPIAdminUserDelete))
 	uiMux.HandleFunc("DELETE /api/v1/admin/users/{id}/sessions", s.apiAdminMutation(s.handleAPIAdminUserSessionsRevokeAll))

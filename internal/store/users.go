@@ -307,5 +307,9 @@ func (s *Store) GetUserCredentialTypes(ctx context.Context, u *User) ([]string, 
 			}
 		}
 	}
+	var extCount int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM external_identities WHERE user_id = ?`, u.ID).Scan(&extCount); err == nil && extCount > 0 {
+		creds = append(creds, "oauth")
+	}
 	return creds, nil
 }

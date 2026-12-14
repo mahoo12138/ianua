@@ -223,6 +223,20 @@ export function UserDetailPage() {
     }
   };
 
+  const handleDeleteConnection = async (connID: string) => {
+    try {
+      await api.adminDeleteUserConnection(id, connID);
+      toastManager.add({ title: t("admin.userOAuthUnboundMsg"), type: "success" });
+      await loadDetail();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "reauth_required") {
+        requireReauth(() => void handleDeleteConnection(connID));
+        return;
+      }
+      toastManager.add({ title: translateError(err), type: "error" });
+    }
+  };
+
   const handleTransferOwner = async () => {
     if (!detail) return;
     try {
@@ -760,6 +774,85 @@ export function UserDetailPage() {
                           </AlertDialogFooter>
                         </AlertDialogPopup>
                       </AlertDialog>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {detail.external_identities.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t("admin.userOAuthSection")}</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("admin.colProvider")}</TableHead>
+                  <TableHead>{t("admin.colExternalAccount")}</TableHead>
+                  <TableHead>{t("admin.colCreatedAt")}</TableHead>
+                  <TableHead>{t("admin.colLastUsed")}</TableHead>
+                  <TableHead className="text-right">{t("admin.colAction")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {detail.external_identities.map((ext) => (
+                  <TableRow key={ext.id}>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-2">
+                        <span>{ext.provider_name || ext.provider_slug}</span>
+                        <Badge size="sm" variant="outline">
+                          {ext.provider_kind.toUpperCase()}
+                        </Badge>
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <div className="flex flex-col">
+                        <span>{ext.account_name || ext.provider_email || ext.provider_subject}</span>
+                        {ext.provider_email && ext.account_name && (
+                          <span className="text-muted-foreground">{ext.provider_email}</span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-xs tabular-nums">{formatTime(ext.created_at)}</TableCell>
+                    <TableCell className="text-xs tabular-nums">
+                      {ext.last_used_at ? formatTime(ext.last_used_at) : "—"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {canManageTarget && (
+                        <AlertDialog>
+                          <AlertDialogTrigger render={<Button size="sm" variant="ghost" />}>
+                            {t("common.delete")}
+                          </AlertDialogTrigger>
+                          <AlertDialogPopup>
+                            <AlertDialogHeader>
+                              <AlertDialogTitle>{t("admin.userOAuthUnbindTitle")}</AlertDialogTitle>
+                              <AlertDialogDescription>
+                                {t("admin.userOAuthUnbindDesc")}
+                              </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                              <AlertDialogClose render={<Button variant="outline" />}>
+                                {t("common.cancel")}
+                              </AlertDialogClose>
+                              <AlertDialogClose
+                                render={
+                                  <Button
+                                    onClick={() => void handleDeleteConnection(ext.id)}
+                                    variant="destructive"
+                                  />
+                                }
+                              >
+                                {t("common.confirm")}
+                              </AlertDialogClose>
+                            </AlertDialogFooter>
+                          </AlertDialogPopup>
+                        </AlertDialog>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

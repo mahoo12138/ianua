@@ -379,6 +379,12 @@ export const enUS = {
     credDeleteTitle: "Remove this credential?",
     credDeleteDesc: "The credential will stop working and active sessions will be revoked.",
     credDeletedAdminMsg: "Credential removed and active sessions revoked.",
+    userOAuthSection: "Connected External Accounts",
+    colProvider: "Provider",
+    colExternalAccount: "External Account",
+    userOAuthUnbindTitle: "Disconnect this external account?",
+    userOAuthUnbindDesc: "The user will no longer be able to sign in with this external account.",
+    userOAuthUnboundMsg: "External account disconnected.",
     ownerSectionTitle: "Site Ownership",
     ownerProtectedHint:
       "The site owner cannot be disabled or deleted. Transfer ownership to another user first.",

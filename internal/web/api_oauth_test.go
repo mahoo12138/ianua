@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -213,5 +214,135 @@ func TestMilestone5UpstreamOAuth2OIDCAndSecurityInvariants(t *testing.T) {
 	unbindOK := h.doJSON(http.MethodDelete, "/api/v1/me/connections/"+bobConnBody.Connections[0].ID, map[string]any{}, map[string]string{"X-CSRF-Token": bobCSRF2})
 	if unbindOK.Code != http.StatusOK {
 		t.Fatalf("unbind after setting password = %d %s", unbindOK.Code, unbindOK.Body.String())
+	}
+}
+
+func TestOIDCIDTokenFallbackAndAdminUserConnections(t *testing.T) {
+	h := newWebHarness(t, false)
+	h.cfg.OutboundAllowCIDRs = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+
+	csrf := h.bootstrapCSRF(t)
+	reg := h.doJSON(http.MethodPost, "/api/v1/auth/registration", map[string]any{
+		"email":    "owner@example.com",
+		"name":     "Owner",
+		"password": "StrongPass123",
+	}, map[string]string{"X-CSRF-Token": csrf})
+	if reg.Code != http.StatusCreated {
+		t.Fatalf("register owner = %d %s", reg.Code, reg.Body.String())
+	}
+	admCSRF := h.bootstrapCSRF(t)
+
+	// Mock OIDC provider that omits userinfo_endpoint and returns claims in id_token.
+	var lastNonce string
+	var mockIDP *httptest.Server
+	mockIDP = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                 mockIDP.URL,
+				"authorization_endpoint": mockIDP.URL + "/authorize",
+				"token_endpoint":         mockIDP.URL + "/token",
+			})
+		case "/token":
+			claimsJSON, _ := json.Marshal(map[string]any{
+				"sub":            "idp-only-sub",
+				"nonce":          lastNonce,
+				"email":          "idtoken@example.com",
+				"email_verified": true,
+				"name":           "ID Token User",
+			})
+			fakeJWT := "eyJhbGciOiJSUzI1NiJ9." +
+				base64.RawURLEncoding.EncodeToString(claimsJSON) +
+				".fakesig"
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "tok-123",
+				"id_token":     fakeJWT,
+				"token_type":   "Bearer",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockIDP.Close()
+
+	createResp := h.doJSON(http.MethodPost, "/api/v1/admin/oauth-providers", map[string]any{
+		"slug":          "idonly",
+		"name":          "IDToken OIDC",
+		"kind":          "oidc",
+		"client_id":     "cid-idonly",
+		"client_secret": "csec-idonly",
+		"issuer_url":    mockIDP.URL,
+		"enabled":       true,
+		"allow_signup":  true,
+	}, map[string]string{"X-CSRF-Token": admCSRF})
+	if createResp.Code != http.StatusCreated {
+		t.Fatalf("create oauth provider = %d %s", createResp.Code, createResp.Body.String())
+	}
+
+	// Logout owner and sign up via id_token-only OIDC provider
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": admCSRF})
+	startRR := h.do(http.MethodGet, "/oauth/start/idonly", nil, nil)
+	if startRR.Code != http.StatusFound {
+		t.Fatalf("GET /oauth/start/idonly = %d", startRR.Code)
+	}
+	loc, _ := url.Parse(startRR.Header().Get("Location"))
+	state := loc.Query().Get("state")
+	lastNonce = loc.Query().Get("nonce")
+
+	cbRR := h.do(http.MethodGet, "/oauth/callback/idonly?code=c1&state="+url.QueryEscape(state), nil, nil)
+	if cbRR.Code != http.StatusSeeOther || !strings.HasSuffix(cbRR.Header().Get("Location"), "/welcome") || h.sessionCookie() == nil {
+		t.Fatalf("expected id_token fallback signup to succeed, got %d %q", cbRR.Code, cbRR.Header().Get("Location"))
+	}
+
+	meResp := h.do(http.MethodGet, "/api/v1/me", nil, nil)
+	var meBody struct {
+		User struct {
+			ID    string `json:"id"`
+			Email string `json:"email"`
+		} `json:"user"`
+	}
+	mustDecodeJSON(t, meResp, &meBody)
+	if meBody.User.Email != "idtoken@example.com" {
+		t.Fatalf("expected idtoken@example.com, got %s", meBody.User.Email)
+	}
+
+	// Admin inspects user detail -> sees external_identities and "oauth" credential badge, then unbinds
+	userCSRF := h.bootstrapCSRF(t)
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/logout", map[string]any{}, map[string]string{"X-CSRF-Token": userCSRF})
+	guestCSRF := h.bootstrapCSRF(t)
+	_ = h.doJSON(http.MethodPost, "/api/v1/auth/login", map[string]any{
+		"email":    "owner@example.com",
+		"password": "StrongPass123",
+	}, map[string]string{"X-CSRF-Token": guestCSRF})
+
+	detailResp := h.do(http.MethodGet, "/api/v1/admin/users/"+meBody.User.ID, nil, nil)
+	if detailResp.Code != http.StatusOK {
+		t.Fatalf("admin user detail = %d %s", detailResp.Code, detailResp.Body.String())
+	}
+	var detailBody struct {
+		User struct {
+			Credentials []string `json:"credentials"`
+		} `json:"user"`
+		ExternalIdentities []struct {
+			ID           string `json:"id"`
+			ProviderSlug string `json:"provider_slug"`
+		} `json:"external_identities"`
+	}
+	mustDecodeJSON(t, detailResp, &detailBody)
+	if len(detailBody.ExternalIdentities) != 1 || detailBody.ExternalIdentities[0].ProviderSlug != "idonly" {
+		t.Fatalf("expected 1 external identity in admin detail, got %+v", detailBody.ExternalIdentities)
+	}
+	if !strings.Contains(strings.Join(detailBody.User.Credentials, ","), "oauth") {
+		t.Fatalf("expected oauth in user credentials, got %+v", detailBody.User.Credentials)
+	}
+
+	ownerCSRF := h.bootstrapCSRF(t)
+	unbindResp := h.doJSON(http.MethodDelete,
+		"/api/v1/admin/users/"+meBody.User.ID+"/connections/"+detailBody.ExternalIdentities[0].ID,
+		map[string]any{},
+		map[string]string{"X-CSRF-Token": ownerCSRF},
+	)
+	if unbindResp.Code != http.StatusOK {
+		t.Fatalf("admin unbind external identity = %d %s", unbindResp.Code, unbindResp.Body.String())
 	}
 }

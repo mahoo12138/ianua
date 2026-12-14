@@ -51,7 +51,7 @@ M0 (v2.0.1) ──► M1 (v2.1) ──► M2 (v2.2) ──► M3 (v2.3) ──�
 轻量维护与文档   API + SPA    主题 SDK+CSP  分组/ACL/启动台   免密/审计/运维  上游登录与开源
 ```
 
-### Milestone 0：`v2.0.1` — 轻量维护与文档纠偏
+### Milestone 0：`v2.0.1` — 轻量维护与文档纠偏（✅ 已完成）
 
 - 重写 [README.md](../README.md) 以对齐 v2 单进程单 SQLite 架构、单域/双域部署、主题、头像与本地开发模式，清除 v1（Ory Kratos + Hydra + nginx）遗留描述。
 - 修复后台停用用户二次确认弹窗的过时文案（停用时实际已立即注销会话与 OIDC 令牌）。
@@ -59,7 +59,7 @@ M0 (v2.0.1) ──► M1 (v2.1) ──► M2 (v2.2) ──► M3 (v2.3) ──�
 - 用户修改邮箱时原子重置 `email_verified_at` 并失效旧邮箱的待验证一次性验证码。
 - 将语义失真的 `PageData.S3Enabled` 更名为 `AvatarUploadEnabled`。
 
-### Milestone 1：`v2.1` — `/api/v1/*` 错误码底座 + React/Coss UI SPA
+### Milestone 1：`v2.1` — `/api/v1/*` 错误码底座 + React/Coss UI SPA（✅ 已完成）
 
 - **后端 `/api/v1/*`**：
   - 建立结构化错误码体系与统一 JSON 响应格式，解耦业务逻辑与页面模板。
@@ -69,14 +69,14 @@ M0 (v2.0.1) ──► M1 (v2.1) ──► M2 (v2.2) ──► M3 (v2.3) ──�
   - 落地 `zh-CN` / `en-US` 双语字典与切换机制。
   - 移除 `static/admin/mdui/`、旧 `templates/admin_*.html`、`templates/settings.html`、`templates/welcome.html`，停止把后台页面重复编译进主题集。
 
-### Milestone 2：`v2.2` — 认证流程 Headless 主题 SDK + Web Components + Strict CSP
+### Milestone 2：`v2.2` — 认证流程 Headless 主题 SDK + Web Components + Strict CSP（✅ 已完成）
 
 - **认证流程 JSON API（`/api/v1/auth/*`）**：覆盖登录、Passkey（含 Conditional UI）、MFA（TOTP / WebAuthn / 恢复码）、注册、找回密码、邮箱验证、OIDC 授权、登出与错误状态。
 - **Runtime SDK 与 Web Components**：实现 `window.IanuaAuth` SDK、首屏 `<script id="ianua-context">` 注入与 `<ianua-captcha>` / `<ianua-passkey-button>` 等 Web Components；升级 `theme.json` 声明式能力与按页自动回退至 `default`。
 - **迁移与品牌定制**：5 套内置主题迁移至新契约；后台支持品牌定制（站点名称、Logo、主色、页脚文案）与外部主题热重载 / 导入导出。
 - **Strict CSP**：彻底移除内联脚本与内联样式依赖后，在响应头启用严格 `Content-Security-Policy`。
 
-### Milestone 3：`v2.3` — 用户组、按应用 ACL、应用启动台、会话与邀请制
+### Milestone 3：`v2.3` — 用户组、按应用 ACL、应用启动台、会话与邀请制（✅ 已完成）
 
 - **权限分组与访问控制**：
   - 新增 `groups`、`user_groups`、`client_allowed_groups` 表及用户管理员角色字段（保留 `owner_id` 不可删除/停用保护与 `ADMIN_EMAILS` 紧急回退）。
@@ -90,7 +90,7 @@ M0 (v2.0.1) ──► M1 (v2.1) ──► M2 (v2.2) ──► M3 (v2.3) ──�
   - 敏感操作二次验证同时支持当前密码与已绑定 Passkey；开启邮箱验证时，修改邮箱需先验证新邮箱再正式生效。
 - **邀请制注册**：新增 `invitations` 表，关闭公开注册后支持生成邀请链接（最大使用次数、过期时间、可选绑定邮箱并自动标为已验证、注册后自动加入指定分组）。
 
-### Milestone 4：`v2.4` — 邮箱免密登录、安全审计、动态配置中心与运维工具
+### Milestone 4：`v2.4` — 邮箱免密登录、安全审计、动态配置中心与运维工具（✅ 已完成）
 
 - **邮箱免密登录**：支持通过邮箱验证码 / 魔法链接免密登录（复用 `one_time_codes`、SMTP 与 GateCHA），与 Passkey 共同构成无密码登录闭环。
 - **安全审计日志**：新增 `audit_logs` 表，记录登录成败、MFA 变更与重置、改密改邮箱、应用密钥重置、用户状态与权限变更；支持后台检索与留存清理，个人中心提供「近期安全活动」。
@@ -99,7 +99,7 @@ M0 (v2.0.1) ──► M1 (v2.1) ──► M2 (v2.2) ──► M3 (v2.3) ──�
   - 基于 `oidc_keys.status (active | verify_only)` 实现 JWKS 零停机轮换。
   - 后台一键下载基于 `VACUUM INTO` 的 SQLite 一致性热备份，并增加 `ianua backup`、`ianua reset-owner`、`ianua reset-password` CLI 子命令。
 
-### Milestone 5：`v2.5` — 上游 OAuth2/OIDC 联合登录与开源发布工程化
+### Milestone 5：`v2.5` — 上游 OAuth2/OIDC 联合登录与开源发布工程化（✅ 已完成）
 
 - **通用上游 OAuth2 / OIDC 登录**：
   - 新增 `oauth_providers`（后台可视化配置 + 密钥 AEAD 加密，内置 GitHub / Google / 通用 OIDC 预设）与 `external_identities` 表。

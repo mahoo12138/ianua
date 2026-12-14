@@ -1001,6 +1001,24 @@ export function IntegrationsPage() {
                   </div>
                 </div>
 
+                {oauthForm.slug.trim() && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-medium text-muted-foreground">
+                        {t("admin.oauthCallbackLabel")}
+                      </div>
+                      <code className="block break-all font-mono">
+                        {`${window.location.origin}/oauth/callback/${encodeURIComponent(oauthForm.slug.trim().toLowerCase())}`}
+                      </code>
+                    </div>
+                    <CopyButton
+                      size="xs"
+                      value={`${window.location.origin}/oauth/callback/${encodeURIComponent(oauthForm.slug.trim().toLowerCase())}`}
+                      variant="ghost"
+                    />
+                  </div>
+                )}
+
                 <div className="space-y-3 border-t pt-3">
                   <div className="flex items-center justify-between gap-3">
                     <Label htmlFor="oauth-enabled">{t("admin.oauthEnabledLabel")}</Label>

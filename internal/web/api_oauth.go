@@ -408,14 +408,25 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accessToken, err := s.exchangeOAuthCode(ctx, tokenURL, p.ClientID, clientSecret, code, s.oauthCallbackURL(p.Slug), st.CodeVerifier)
+	tokRes, err := s.exchangeOAuthCode(ctx, tokenURL, p.ClientID, clientSecret, code, s.oauthCallbackURL(p.Slug), st.CodeVerifier)
 	if err != nil {
 		log.Printf("oauth token exchange (%s): %v", p.Slug, err)
 		s.redirectOAuthError(w, r, st.Mode, "无法从外部身份提供商换取访问令牌，请检查 Client ID / Secret 配置。")
 		return
 	}
 
-	profile, err := s.fetchOAuthProfile(ctx, p.Kind, userInfoURL, accessToken)
+	var profile auth.OAuthProfile
+	if userInfoURL != "" {
+		profile, err = s.fetchOAuthProfile(ctx, p.Kind, userInfoURL, tokRes.AccessToken)
+	}
+	if (userInfoURL == "" || err != nil) && tokRes.IDToken != "" && p.Kind != "github" {
+		if idProfile, idErr := parseOIDCIDTokenProfile(tokRes.IDToken, st.Nonce); idErr == nil {
+			profile = idProfile
+			err = nil
+		} else if err == nil {
+			err = idErr
+		}
+	}
 	if err != nil {
 		log.Printf("oauth userinfo (%s): %v", p.Slug, err)
 		s.redirectOAuthError(w, r, st.Mode, "无法获取外部账号资料，请稍后重试。")
@@ -471,7 +482,12 @@ func (s *Server) redirectOAuthError(w http.ResponseWriter, r *http.Request, mode
 	http.Redirect(w, r, s.Cfg.BasePath+"/login?err="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
-func (s *Server) exchangeOAuthCode(ctx context.Context, tokenURL, clientID, clientSecret, code, redirectURI, codeVerifier string) (string, error) {
+type oauthTokenResult struct {
+	AccessToken string
+	IDToken     string
+}
+
+func (s *Server) exchangeOAuthCode(ctx context.Context, tokenURL, clientID, clientSecret, code, redirectURI, codeVerifier string) (oauthTokenResult, error) {
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", code)
@@ -487,40 +503,90 @@ func (s *Server) exchangeOAuthCode(ctx context.Context, tokenURL, clientID, clie
 	client := s.outboundPolicy().NewHTTPClient(15 * time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return oauthTokenResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return oauthTokenResult{}, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	if err != nil {
-		return "", err
+		return oauthTokenResult{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", &safenet.UpstreamStatusError{Service: "OAuth Token", StatusCode: resp.StatusCode}
+		return oauthTokenResult{}, &safenet.UpstreamStatusError{Service: "OAuth Token", StatusCode: resp.StatusCode}
 	}
 
 	var tok struct {
 		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
 		Error       string `json:"error"`
 	}
 	if err := json.Unmarshal(body, &tok); err != nil {
 		// Fallback for form-encoded token responses (legacy GitHub behavior)
 		vals, perr := url.ParseQuery(string(body))
 		if perr != nil || vals.Get("access_token") == "" {
-			return "", fmt.Errorf("invalid token response: %w", err)
+			return oauthTokenResult{}, fmt.Errorf("invalid token response: %w", err)
 		}
-		return vals.Get("access_token"), nil
+		return oauthTokenResult{AccessToken: vals.Get("access_token"), IDToken: vals.Get("id_token")}, nil
 	}
-	if tok.Error != "" || tok.AccessToken == "" {
-		return "", errors.New("upstream returned empty access_token")
+	if tok.Error != "" || (tok.AccessToken == "" && tok.IDToken == "") {
+		return oauthTokenResult{}, errors.New("upstream returned empty token")
 	}
-	return tok.AccessToken, nil
+	return oauthTokenResult{AccessToken: tok.AccessToken, IDToken: tok.IDToken}, nil
+}
+
+// parseOIDCIDTokenProfile extracts normalized profile claims from an id_token returned
+// directly over TLS from the upstream token endpoint (OIDC Core §3.1.3.7).
+func parseOIDCIDTokenProfile(idToken, expectedNonce string) (auth.OAuthProfile, error) {
+	parts := strings.Split(strings.TrimSpace(idToken), ".")
+	if len(parts) != 3 {
+		return auth.OAuthProfile{}, errors.New("invalid id_token format")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return auth.OAuthProfile{}, fmt.Errorf("decode id_token payload: %w", err)
+	}
+	var claims struct {
+		Sub               string `json:"sub"`
+		Nonce             string `json:"nonce"`
+		Email             string `json:"email"`
+		EmailVerified     any    `json:"email_verified"`
+		Name              string `json:"name"`
+		PreferredUsername string `json:"preferred_username"`
+		Picture           string `json:"picture"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return auth.OAuthProfile{}, fmt.Errorf("parse id_token claims: %w", err)
+	}
+	if expectedNonce != "" && claims.Nonce != "" && subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(expectedNonce)) != 1 {
+		return auth.OAuthProfile{}, errors.New("id_token nonce mismatch")
+	}
+	if strings.TrimSpace(claims.Sub) == "" {
+		return auth.OAuthProfile{}, errors.New("id_token sub missing")
+	}
+	name := strings.TrimSpace(claims.Name)
+	if name == "" {
+		name = strings.TrimSpace(claims.PreferredUsername)
+	}
+	verified := false
+	switch v := claims.EmailVerified.(type) {
+	case bool:
+		verified = v
+	case string:
+		verified = strings.EqualFold(v, "true")
+	}
+	return auth.OAuthProfile{
+		Subject:       strings.TrimSpace(claims.Sub),
+		Email:         strings.TrimSpace(claims.Email),
+		EmailVerified: verified,
+		Name:          name,
+		Avatar:        strings.TrimSpace(claims.Picture),
+	}, nil
 }
 
 func (s *Server) fetchOAuthProfile(ctx context.Context, kind, userInfoURL, accessToken string) (auth.OAuthProfile, error) {

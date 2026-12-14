@@ -15,6 +15,14 @@ export default {
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom", "react-router-dom"],
+          "vendor-ui": ["@base-ui/react", "lucide-react"],
+        },
+      },
+    },
   },
   server: {
     port: 5173,
@@ -23,6 +31,7 @@ export default {
       "/avatars": "http://127.0.0.1:18099",
       "/branding.css": "http://127.0.0.1:18099",
       "/portal-assets": "http://127.0.0.1:18099",
+      "/oauth": "http://127.0.0.1:18099",
       "/login": "http://127.0.0.1:18099",
       "/logout": "http://127.0.0.1:18099",
       "/registration": "http://127.0.0.1:18099",

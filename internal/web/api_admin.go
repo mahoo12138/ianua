@@ -298,6 +298,25 @@ func (s *Server) handleAPIAdminUserDetail(w http.ResponseWriter, r *http.Request
 		allGroupDTOs = append(allGroupDTOs, toAPIGroupDTO(g))
 	}
 
+	extList, _ := s.Store.ListExternalIdentitiesByUser(ctx, u.ID)
+	extDTOs := make([]apiExternalIdentityDTO, 0, len(extList))
+	for _, e := range extList {
+		extDTOs = append(extDTOs, apiExternalIdentityDTO{
+			ID:              e.ID,
+			ProviderID:      e.ProviderID,
+			ProviderSlug:    e.ProviderSlug,
+			ProviderName:    e.ProviderName,
+			ProviderKind:    e.ProviderKind,
+			ProviderIcon:    e.ProviderIcon,
+			ProviderSubject: e.ProviderSubject,
+			ProviderEmail:   e.ProviderEmail,
+			AccountName:     e.AccountName,
+			AccountAvatar:   e.AccountAvatar,
+			CreatedAt:       e.CreatedAt.Format(time.RFC3339),
+			LastUsedAt:      e.LastUsedAt.Format(time.RFC3339),
+		})
+	}
+
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"user":                  dto,
 		"avatar_upload_enabled": true,
@@ -307,6 +326,7 @@ func (s *Server) handleAPIAdminUserDetail(w http.ResponseWriter, r *http.Request
 		"all_groups":            allGroupDTOs,
 		"sessions":              sessList,
 		"webauthn_credentials":  waCreds,
+		"external_identities":   extDTOs,
 		"owner": map[string]any{
 			"id":    ownerID,
 			"email": ownerEmail,
@@ -510,6 +530,23 @@ func (s *Server) handleAPIAdminUserWebAuthnDelete(w http.ResponseWriter, r *http
 		return
 	}
 	s.audit(r, actor, "admin.user.webauthn_delete", "success", "user", id, map[string]any{"cred_id": credID})
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAPIAdminUserConnectionDelete(w http.ResponseWriter, r *http.Request, sess *store.Session, actor *store.User) {
+	id := r.PathValue("id")
+	if _, ok := s.requireManageableTargetUser(w, r, actor, id); !ok {
+		return
+	}
+	if !s.requirePrivileged(w, sess) {
+		return
+	}
+	connID := strings.TrimSpace(r.PathValue("connID"))
+	if err := s.Store.DeleteExternalIdentity(r.Context(), id, connID); err != nil {
+		s.writeDomainError(w, err)
+		return
+	}
+	s.audit(r, actor, "admin.user.oauth_unbind", "success", "user", id, map[string]any{"connection_id": connID})
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

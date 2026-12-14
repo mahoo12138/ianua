@@ -252,6 +252,7 @@ export interface AdminUserDetailResponse {
   all_groups: GroupDTO[];
   sessions: AdminSessionDTO[];
   webauthn_credentials: WebAuthnCredDTO[];
+  external_identities: ExternalIdentityDTO[];
   owner: {
     id: string;
     email: string;
@@ -647,6 +648,11 @@ export const api = {
   adminDeleteUserWebAuthn: (id: string, credID: string) =>
     request<{ ok: boolean }>(
       `/admin/users/${encodeURIComponent(id)}/webauthn/${encodeURIComponent(credID)}`,
+      { method: "DELETE" }
+    ),
+  adminDeleteUserConnection: (id: string, connID: string) =>
+    request<{ ok: boolean }>(
+      `/admin/users/${encodeURIComponent(id)}/connections/${encodeURIComponent(connID)}`,
       { method: "DELETE" }
     ),
   adminSetUserState: (id: string, state: "active" | "inactive") =>
